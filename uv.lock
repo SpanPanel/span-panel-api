@@ -310,15 +310,15 @@ wheels = [
 
 [[package]]
 name = "ebus-panel-sim"
-version = "0.9.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ebus-sdk" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a4/b6/dcb40e681a5e5e6abe16e10b76644c62d163d967735e922dc8309d4b1a78/ebus_panel_sim-0.9.0.tar.gz", hash = "sha256:5683e232f7b7a57bffc8e28699f14cf87782edbc0e44ad347bddf91853a78df8", size = 244010, upload-time = "2026-10-06T20:06:01.287Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/10/0e113d8cf3c1702f5bf3e15761855f97c8458ec805caee8b53964e17ce79/ebus_panel_sim-0.11.0.tar.gz", hash = "sha256:b3d34385ee88a1d83f13ccbc03632ee92b8f6d8b17d24241302727af68f391c5", size = 509122, upload-time = "2026-11-20T02:45:38.708Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/71/2d/a3c69f3d4615a780842214281fe39ef2d6611eae80cdc0aa92f962eed5f7/ebus_panel_sim-0.9.0-py3-none-any.whl", hash = "sha256:253275ccabdb7ac09c0fcf135c67399127608be72802a8608ff59a2aa796e8d3", size = 120633, upload-time = "2026-10-06T20:05:59.742Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/a4/970addcf188c3bbc8df292849e4bac3f538c5c7f49415e913f9324d8279f/ebus_panel_sim-0.11.0-py3-none-any.whl", hash = "sha256:36c34bb59ad226e6e6318788734988285b5617dffffb7834b9fe7f3e780da900", size = 317961, upload-time = "2026-11-20T02:45:37.347Z" },
 ]
 
 [[package]]
@@ -1028,7 +1028,7 @@ dev = [
     { name = "black" },
     { name = "coverage" },
     { name = "cryptography", specifier = ">=50.0.0" },
-    { name = "ebus-panel-sim", specifier = "==0.9.0" },
+    { name = "ebus-panel-sim", specifier = "==0.11.0" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pylint" },

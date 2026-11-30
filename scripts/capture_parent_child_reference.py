@@ -331,6 +331,26 @@ def evse_instances(profile: Profile) -> list[DeviceInstance]:
     return instances
 
 
+_OFF_GRID_IMPORT_LIMIT_KEYS: tuple[tuple[str, str], ...] = (
+    ("off_grid_import_limit_enablement", "off-grid-import-limit-enablement"),
+    ("off_grid_import_limit_a", "off-grid-import-limit-a"),
+)
+
+
+def off_grid_import_limit(profile: Profile) -> dict[str, str]:
+    """The off-grid import limit as the panel commissions it (DIVERGENCE 4), in the emitter's keys.
+
+    Passed through as written, never defaulted: a key the manifest omits is a limit the
+    panel did not commission, which the emitter publishes as nothing, and the emitter
+    validates the enablement and requires the limit while it is ENABLED.
+    """
+    return {
+        emitter_key: str(profile.panel[manifest_key])
+        for manifest_key, emitter_key in _OFF_GRID_IMPORT_LIMIT_KEYS
+        if manifest_key in profile.panel
+    }
+
+
 def manifest(profile: Profile) -> DeviceManifest:
     """The commissioned panel this capture describes."""
     total_tabs = int(_decimal(profile.panel, "total_tabs", 40))
@@ -352,6 +372,7 @@ def manifest(profile: Profile) -> DeviceManifest:
                 "service-voltage-v": str(_decimal(profile.panel, "service_voltage_v", 240.0)),
                 "line-voltage-v": str(_decimal(profile.panel, "line_voltage_v", 120.0)),
                 "islandable": _bool_str(_flag(profile.panel, "islandable")),
+                **off_grid_import_limit(profile),
             },
         ),
         DeviceInstance("lugs", "lugs-upstream", "Upstream lugs", {"direction": "upstream"}),

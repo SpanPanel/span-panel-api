@@ -90,8 +90,8 @@ def test_energy_accumulators_are_swapped_to_the_circuit_perspective(solar: Disco
     *from* the circuit, which the circuit produced."""
     circuit = build_circuit(solar)
 
-    assert solar.get_property("meter", "imported-energy") == "182.16666666666666"
-    assert circuit.produced_energy_wh == pytest.approx(182.166666, rel=1e-6)
+    assert solar.get_property("meter", "imported-energy") == "182.2"
+    assert circuit.produced_energy_wh == pytest.approx(182.2)
     assert circuit.consumed_energy_wh == 0.0
 
 
@@ -118,7 +118,7 @@ def test_breaker_rating_and_current(kitchen: DiscoveredDevice) -> None:
     circuit = build_circuit(kitchen)
 
     assert circuit.breaker_rating_a == 15.0
-    assert circuit.current_a == pytest.approx(1.00833, rel=1e-4)
+    assert circuit.current_a == pytest.approx(1.0)
 
 
 # ---------------------------------------------------------------------------

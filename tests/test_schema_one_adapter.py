@@ -380,7 +380,7 @@ def test_snapshot_is_built_from_the_discovered_tree(adapter: SchemaOneAdapter) -
     assert snapshot.serial_number == PANEL
     assert snapshot.panel_size == 40
     assert snapshot.circuits[SOLAR_CIRCUIT].name == "Solar Inverter"
-    assert snapshot.battery.soe_percentage == pytest.approx(50.4104, rel=1e-4)
+    assert snapshot.battery.soe_percentage == pytest.approx(50.4)
     # The tree's 6 circuits and nothing else: unoccupied positions are not circuits.
     assert len(snapshot.circuits) == 6
 

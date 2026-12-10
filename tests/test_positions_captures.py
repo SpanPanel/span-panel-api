@@ -22,6 +22,7 @@ from reference_payloads.schema_one import parent_child_tree, replay
 from span_panel_api_schema_1.const import PANEL_POSITIONS_BY_MODEL, PANEL_SIZE_BY_MODEL
 
 _REFERENCE_PANEL = "example-40t-001"
+_FEEDS_ROLE = "connection/feeds-role"
 
 
 def _model(tree: CaptureTree) -> str | None:
@@ -85,13 +86,20 @@ def test_no_position_is_synthesised(stem: str) -> None:
     assert set(capture_snapshot(stem).circuits) == set(capture_tree(stem).circuits())
 
 
+def _declares_feeds_roles(tree: CaptureTree) -> bool:
+    return any(tree.declares(circuit_id, _FEEDS_ROLE) for circuit_id in tree.circuits())
+
+
 @pytest.mark.parametrize("stem", CAPTURES)
 def test_solar_roles_are_published_only_where_declared(stem: str) -> None:
-    tree = capture_tree(stem)
-    declared = any(tree.declares(circuit_id, "connection/feeds-role") for circuit_id in tree.circuits())
+    declared = _declares_feeds_roles(capture_tree(stem))
 
-    assert declared
     assert capture_snapshot(stem).publishes_solar_roles is declared
+
+
+def test_the_captures_hold_a_panel_that_declares_feeds_roles_and_one_that_does_not() -> None:
+    """Both answers of the signal, so neither side of the property above is vacuous."""
+    assert {_declares_feeds_roles(capture_tree(stem)) for stem in CAPTURES} == {True, False}
 
 
 def test_the_reference_tree_lies_inside_its_model_range_and_publishes_no_solar_roles(

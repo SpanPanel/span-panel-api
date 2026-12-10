@@ -1,10 +1,11 @@
 """The reference captures, and the replay that turns each into a snapshot.
 
 `tests/fixtures/captures/` holds masked captures of real panels on firmware
-`spanos3/r202639/03`, vendored byte for byte from an upstream commit and pinned
-by SHA-256 (see that directory's README). Unlike the payloads `schema_one` reads,
-they are not package data: no emitter release produces them, so there is
-nothing to regenerate them from, and the pin is what keeps the copies honest.
+`spanos3/r202633` to `spanos3/r202645`, vendored byte for byte from an upstream
+tag and pinned by SHA-256 (see that directory's README). Unlike the payloads
+`schema_one` reads, they are not package data: no emitter release produces
+them, so there is nothing to regenerate them from, and the pin is what keeps the
+copies honest.
 
 A capture is in the emitter's `tree-v1` form: each device's parsed
 `$description`, and its retained values split into `properties` and
@@ -47,9 +48,12 @@ CAPTURES: Final[tuple[str, ...]] = tuple(
 _TYPE_PANEL: Final = "energy.ebus.device.distribution-enclosure"
 _TYPE_CIRCUIT: Final = "energy.ebus.device.circuit"
 _TYPE_BESS: Final = "energy.ebus.device.bess"
+_TYPE_PV: Final = "energy.ebus.device.pv"
+_TYPE_LUGS: Final = "energy.ebus.device.lugs"
 
 _SPACES: Final = "info/spaces"
 _FEEDS_DEVICE_ID: Final = "connection/feeds-device-id"
+_FED_BY_DEVICE_ID: Final = "connection/fed-by-device-id"
 _METER_SHARED_WITH: Final = "meter/shared-with-device-ids"
 
 
@@ -185,6 +189,34 @@ def circuit_fed_batteries(tree: CaptureTree) -> Mapping[str, str]:
                 raise ValueError(f"battery {target!r} is fed by both {fed[target]!r} and {circuit_id!r}")
             fed[target] = circuit_id
     return fed
+
+
+def feeds_awaited_for_unplaced_inverters(tree: CaptureTree) -> tuple[str, ...]:
+    """Circuits that declare `connection/feeds-device-id` and publish none, while an inverter is unplaced.
+
+    An inverter is placed when a circuit's `connection/feeds-device-id` or a lugs
+    device's `connection/fed-by-device-id` names it. While one is not, an
+    unvalued feed could still name it and so decide its key, which is the one
+    case the adapter waits on such a feed (for the grace only). Empty when every
+    inverter is placed, and in a tree with no inverter.
+    """
+    named = {
+        value
+        for device_id, device in tree.devices.items()
+        for value in (
+            tree.value(device_id, _FEEDS_DEVICE_ID) if device.device_type == _TYPE_CIRCUIT else None,
+            tree.value(device_id, _FED_BY_DEVICE_ID) if device.device_type == _TYPE_LUGS else None,
+        )
+        if value
+    }
+    inverters = [device_id for device_id, device in tree.devices.items() if device.device_type == _TYPE_PV]
+    if all(inverter in named for inverter in inverters):
+        return ()
+    return tuple(
+        circuit_id
+        for circuit_id in tree.circuits()
+        if tree.declares(circuit_id, _FEEDS_DEVICE_ID) and tree.value(circuit_id, _FEEDS_DEVICE_ID) is None
+    )
 
 
 def shared_meter_peers(tree: CaptureTree) -> Mapping[str, tuple[str, ...]]:

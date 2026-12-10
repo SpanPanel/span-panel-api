@@ -125,13 +125,24 @@ def test_circuits_are_numbered_by_first_breaker_space(case: Case) -> None:
     assert [ids[device_id] for device_id in in_space_order] == [f"masked-circuit-{n}" for n in range(1, len(hosted) + 1)]
 
 
+def _lugs_by_direction(case: Case) -> dict[str | None, str]:
+    return {_value(device, _DIRECTION): device.device_id for device in _of_type(case, _TYPE_LUGS)}
+
+
 @every_tree
 def test_lugs_take_their_direction(case: Case) -> None:
+    """Each lugs device the tree holds is masked by the direction it publishes; a panel may have upstream lugs only."""
     ids = _placeholders(case.topics, case.root_id)
-    lugs = {_value(device, _DIRECTION): device.device_id for device in _of_type(case, _TYPE_LUGS)}
-    assert {"UPSTREAM", "DOWNSTREAM"} <= lugs.keys()
-    assert ids[lugs["UPSTREAM"]] == "masked-lugs-upstream"
-    assert ids[lugs["DOWNSTREAM"]] == "masked-lugs-downstream"
+    lugs = _lugs_by_direction(case)
+    for direction in ("UPSTREAM", "DOWNSTREAM"):
+        if direction in lugs:
+            assert ids[lugs[direction]] == f"masked-lugs-{direction.lower()}"
+
+
+def test_the_trees_hold_lugs_of_each_direction() -> None:
+    """Some tree has each direction, so neither half of the property above is vacuous."""
+    for direction in ("UPSTREAM", "DOWNSTREAM"):
+        assert any(direction in _lugs_by_direction(case) for case in CASES), direction
 
 
 def _generators(ids: list[str]) -> RetainedTopicTree:

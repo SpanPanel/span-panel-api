@@ -4,19 +4,29 @@ The transforms and the drop reasons are the ones every cell shares
 (`rules.TRANSFORMS`, `rules.DROPS`): a transform states what the library does,
 whichever capture shows it. The derivations are only the ones these captures
 need, as `test_every_derivation_is_needed` holds them to, so they are chosen
-here rather than inherited.
+here rather than inherited. The deferral is the MAIN 32 cells' own, since the
+same wire shape reaches the same gap whichever cell replays it.
 
 Four of them are exceptions rather than derivations, and say so: the snapshot
 holds `"UNKNOWN"` in a `str` field where the panel publishes nothing for it.
 That is the field's long-standing absence value, not a reading; whether those
 fields become optional is a type question deferred past 3.8.0.
+
+`captured_rules` chooses a capture's rules by what its tree declares: where it
+declares several inverters, `pv` is their aggregate rather than the lone
+inverter, and its transforms say so.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+import math
 from typing import Final
 
-from .harness import CellRules, Derivation
+from reference_payloads.captures import CaptureTree
+from span_panel_api_schema_1.const import TYPE_PV
+
+from .harness import CellRules, Derivation, RowKey, Transform, TransformKind
 from .rules import DROPS, MAIN32_RULES, TRANSFORMS
 
 _SHARED: Final = frozenset(
@@ -32,6 +42,10 @@ _SHARED: Final = frozenset(
         "ctl.priority_target",
         "panel.publishes_shared_meters",
         "panel.publishes_solar_roles",
+        "pv.device_id",
+        "pv.node_id",
+        "pv_inverter.device_id",
+        "pv_inverter.node_id",
     }
 )
 """The MAIN 32 derivations these captures need as well."""
@@ -84,4 +98,122 @@ _DERIVATIONS: Final = (
     ),
 )
 
-CAPTURED_RULES: Final = CellRules(transforms=TRANSFORMS, derivations=_DERIVATIONS, drops=DROPS, deferred={})
+CAPTURED_RULES: Final = CellRules(
+    transforms=TRANSFORMS, derivations=_DERIVATIONS, drops=DROPS, deferred=MAIN32_RULES.deferred
+)
+"""The rules for a capture with at most one inverter, where `pv` is that inverter."""
+
+
+# --- several inverters ------------------------------------------------------
+
+_VENDOR: Final = RowKey("pv", "info/vendor-name")
+_MODEL: Final = RowKey("pv", "info/model")
+_SERIAL: Final = RowKey("pv", "info/serial-number")
+_FIRMWARE: Final = RowKey("pv", "info/firmware-version")
+_NOMINAL_POWER: Final = RowKey("pv", "info/nominal-power")
+
+_AGGREGATE: Final = "snapshot._pv_for (several inverters)"
+
+
+def _label(raw: str | None) -> str | None:
+    """`devices.build_pv` reads an unpublished or empty label as None."""
+    return raw or None
+
+
+def _size(raw: str | None) -> float | None:
+    """`panel.number` reads an unpublished, empty or unparseable size as None."""
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _shared(labels: Sequence[str | None]) -> str | None:
+    """The label every inverter shares, else None."""
+    distinct = set(labels)
+    return distinct.pop() if len(distinct) == 1 else None
+
+
+def _total(sizes: Sequence[float | None]) -> float | None:
+    """The sum of the sizes where every inverter publishes one, else None."""
+    published = [size for size in sizes if size is not None]
+    return math.fsum(published) if len(published) == len(sizes) else None
+
+
+def _replacing_one(captured: Sequence[str | None], raw: str) -> list[list[str | None]]:
+    """Every inverter's wire value with one of them published as ``raw`` instead, once per inverter.
+
+    The check sees the value one inverter published, not which inverter: the
+    aggregate must follow from ``raw`` on one of them and the captured values on
+    the rest.
+    """
+    return [[raw, *(value for other, value in enumerate(captured) if other != index)] for index in range(len(captured))]
+
+
+def _shared_label(captured: Sequence[str | None]) -> Callable[[str, object], bool]:
+    def holds(raw: str, value: object) -> bool:
+        return any(value == _shared([_label(wire) for wire in published]) for published in _replacing_one(captured, raw))
+
+    return holds
+
+
+def _total_size(captured: Sequence[str | None]) -> Callable[[str, object], bool]:
+    def holds(raw: str, value: object) -> bool:
+        for published in _replacing_one(captured, raw):
+            expected = _total([_size(wire) for wire in published])
+            if expected is None and value is None:
+                return True
+            # Summed in another order than the library sums them, so equal within rounding.
+            if expected is not None and isinstance(value, float) and math.isclose(value, expected, rel_tol=1e-12):
+                return True
+        return False
+
+    return holds
+
+
+def _identifies_none(raw: str, value: object) -> bool:
+    """With several inverters `pv` identifies none of them, so no inverter's identity reaches it."""
+    return value is None
+
+
+def _aggregate_rules(tree: CaptureTree, inverters: Sequence[str]) -> CellRules:
+    def captured(row: RowKey) -> list[str | None]:
+        return [tree.value(inverter, row.node_property) for inverter in inverters]
+
+    aggregate = {
+        (_VENDOR, "pv.vendor_name"): Transform(
+            TransformKind.DERIVED, f"{_AGGREGATE}: the vendor every inverter shares", holds=_shared_label(captured(_VENDOR))
+        ),
+        (_MODEL, "pv.model"): Transform(
+            TransformKind.DERIVED, f"{_AGGREGATE}: the model every inverter shares", holds=_shared_label(captured(_MODEL))
+        ),
+        (_NOMINAL_POWER, "pv.nameplate_capacity_w"): Transform(
+            TransformKind.DERIVED,
+            f"{_AGGREGATE}: the sum where every inverter publishes a size",
+            holds=_total_size(captured(_NOMINAL_POWER)),
+        ),
+        (_SERIAL, "pv.serial_number"): Transform(
+            TransformKind.DERIVED, f"{_AGGREGATE}: no inverter's serial", holds=_identifies_none
+        ),
+        (_FIRMWARE, "pv.software_version"): Transform(
+            TransformKind.DERIVED, f"{_AGGREGATE}: no inverter's firmware", holds=_identifies_none
+        ),
+    }
+    transforms = {key: dict(by_family) for key, by_family in TRANSFORMS.items()}
+    for (key, family_name), transform in aggregate.items():
+        assert family_name in transforms[key], f"{key} has no {family_name} transform to describe as the aggregate"
+        transforms[key][family_name] = transform
+    return CellRules(
+        transforms=transforms,
+        derivations=CAPTURED_RULES.derivations,
+        drops=CAPTURED_RULES.drops,
+        deferred=CAPTURED_RULES.deferred,
+    )
+
+
+def captured_rules(tree: CaptureTree) -> CellRules:
+    """The rules for one capture: `CAPTURED_RULES`, with `pv` as the aggregate where it declares several inverters."""
+    inverters = [device_id for device_id in tree.devices if tree.device_type(device_id) == TYPE_PV]
+    return _aggregate_rules(tree, inverters) if len(inverters) > 1 else CAPTURED_RULES

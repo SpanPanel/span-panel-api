@@ -181,7 +181,7 @@ class DeclaredCount(NamedTuple):
     """The unit count a device's one naming connection gives, and whether that connection declares one."""
 
     value: int | None
-    """The connection's `connection/count` as an integer; `None` where it is unpublished or not a whole number."""
+    """The connection's `connection/count` as an integer; `None` where it is unpublished or not a number."""
     declared: bool
     """Whether the connection's description declares `connection/count`, valued or not."""
 

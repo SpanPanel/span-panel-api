@@ -97,6 +97,13 @@ EXPECTED_PUBLIC_API = {
     # the field defaults to `None`, and the flat schema declares no roles.
     "FEEDS_ROLES",
     "FeedsRole",
+    # Added 2026-12-10: the closed set a circuit's `connection/connection-point`
+    # declares, read into `SpanCircuitSnapshot.connection_point`. Purely
+    # additive -- the field defaults to `None`, as do `poles`, `tags`,
+    # `locations` and `dedicated`, added beside it, and the flat schema declares
+    # none of them.
+    "CONNECTION_POINTS",
+    "ConnectionPoint",
     # Added 2026-10-09: the closed set a circuit's `breaker/protection-functions`
     # lists, read into `SpanCircuitSnapshot.protection_functions`. Purely
     # additive -- the field defaults to `None`.

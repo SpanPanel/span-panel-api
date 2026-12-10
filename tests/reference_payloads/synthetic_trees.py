@@ -108,6 +108,9 @@ _DECLARATIONS: Final[NodeDeclarations] = {
         "firmware-version": {"name": "Firmware version", "datatype": "string"},
         "data-model-version": {"name": "eBus data-model version", "datatype": "string"},
         "direction": {"name": "Direction", "datatype": "enum", "format": "UPSTREAM,DOWNSTREAM"},
+        "tags": {"name": "Load types", "datatype": "string"},
+        "locations": {"name": "Locations served", "datatype": "string"},
+        "dedicated": {"name": "Serves a single load", "datatype": "boolean"},
     },
     "meter": {
         "active-power": {"name": "Active power", "datatype": "float", "unit": "W"},
@@ -153,6 +156,7 @@ _DECLARATIONS: Final[NodeDeclarations] = {
             "format": "LOADS,SUBPANEL,SOLAR,STORAGE,GENERATOR,MIXED,UNUSED",
         },
         "overcurrent-protection": {"name": "Overcurrent protection rating", "datatype": "integer", "unit": "A"},
+        "connection-point": {"name": "Hosted or only measured", "datatype": "enum", "format": "BRANCH,MONITORED"},
     },
     "soc": {
         "soc": {"name": "State of charge", "datatype": "float", "unit": "%"},
@@ -271,15 +275,23 @@ def hosted_circuit(
     relay: bool = True,
     meter_shared_with: Sequence[str] = (),
     relay_shared_with: Sequence[str] = (),
+    poles: str | None = None,
+    tags: str | None = None,
+    locations: str | None = None,
+    dedicated: str | None = None,
+    connection_point: str | None = None,
 ) -> SyntheticDevice:
     """A circuit occupying `spaces`, with a breaker and a controllable relay.
 
-    One pole per space. With `relay` false the circuit declares no `switch` node
-    at all. The connection node is declared only when the circuit has a role or
-    feeds a device; the nominal voltage, the protection functions and each
-    shared-with list only when given. `feeds_role` and the shared-with lists are
-    published exactly as given, so an out-of-set role, or a list naming the
-    circuit itself or an id no device has, can be published too.
+    One pole per space, unless `poles` gives the published pole count. With
+    `relay` false the circuit declares no `switch` node at all. The connection
+    node is declared only when the circuit has a role, a connection point or
+    feeds a device; the nominal voltage, the protection functions, each
+    shared-with list, the tags, the locations and the dedicated flag only when
+    given. `feeds_role`, the shared-with lists, `poles`, `tags`, `locations`,
+    `dedicated` and `connection_point` are published exactly as given, so an
+    out-of-set role, a list naming the circuit itself or an id no device has, or
+    a value no parser accepts can be published too.
     """
     if relay_shared_with and not relay:
         raise ValueError(f"{device_id} has no relay to share")
@@ -289,7 +301,7 @@ def hosted_circuit(
         "info/spaces": ",".join(str(space) for space in spaces),
         **_meter(reading),
         "breaker/rating": "20",
-        "breaker/poles": str(len(spaces)),
+        "breaker/poles": str(len(spaces)) if poles is None else poles,
         "load-shed/priority": "SOC_THRESHOLD",
     }
     if relay:
@@ -310,6 +322,14 @@ def hosted_circuit(
         values["info/nominal-voltage"] = _number(nominal_voltage_v)
     if protection_functions:
         values["breaker/protection-functions"] = ",".join(protection_functions)
+    for path, published in (
+        ("info/tags", tags),
+        ("info/locations", locations),
+        ("info/dedicated", dedicated),
+        ("connection/connection-point", connection_point),
+    ):
+        if published is not None:
+            values[path] = published
     return SyntheticDevice(
         device_id=device_id,
         device_type=_TYPE_CIRCUIT,

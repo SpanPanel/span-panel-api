@@ -105,6 +105,13 @@ PROP_RELAY = "relay"
 PROP_RELAY_CONTROLLABLE = "relay-controllable"
 PROP_RELAY_REQUESTER = "relay-requester"
 PROP_SPACES = "spaces"
+# A circuit's labels, from its `info` node: comma-separated lists of what it
+# serves and where, and whether it was commissioned for a single load.
+PROP_TAGS = "tags"
+PROP_LOCATIONS = "locations"
+PROP_DEDICATED = "dedicated"
+# Whether the enclosure hosts a circuit in a breaker space or only measures it.
+PROP_CONNECTION_POINT = "connection-point"
 
 # shed node
 PROP_ASSERTED_ISLANDING_STATE = "asserted-islanding-state"

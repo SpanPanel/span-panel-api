@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
-from span_panel_api.models import FEEDS_ROLES, PROTECTION_FUNCTIONS
+from span_panel_api.models import CONNECTION_POINTS, FEEDS_ROLES, PROTECTION_FUNCTIONS
 from span_panel_api_schema_1.const import PANEL_POSITIONS_BY_MODEL
 
 from .harness import ANY_LEAF, OUTSIDE_PANEL_ROLE, CellRules, Derivation, DropReason, RowKey, Transform, TransformKind
@@ -92,6 +92,21 @@ def _feeds_role(raw: str, value: object) -> bool:
 def _protection_functions(raw: str, value: object) -> bool:
     listed = [part.strip() for part in raw.split(",")]
     return value == tuple(part for part in listed if part in PROTECTION_FUNCTIONS)
+
+
+def _connection_point(raw: str, value: object) -> bool:
+    return value == (raw if raw in CONNECTION_POINTS else None)
+
+
+def _listed_items(raw: str, value: object) -> bool:
+    """The items of a comma-separated list, stripped, in order, without empty ones; None where none remain."""
+    items = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return value == (items or None)
+
+
+def _wire_boolean(raw: str, value: object) -> bool:
+    """True for `true`, False for `false`, and None for any other value."""
+    return value is {"true": True, "false": False}.get(raw.strip().lower())
 
 
 def _transforms() -> dict[RowKey, dict[str, Transform]]:
@@ -229,6 +244,7 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
     add("circuit", "meter/current", "circuit.current_a", _IDENTITY, circuit)
     add("circuit", "breaker/rating", "circuit.breaker_rating_a", _IDENTITY, circuit)
     add("circuit", "breaker/poles", "circuit.is_240v", _DERIVED, f"{circuit}: two poles or more", _two_poles_or_more)
+    add("circuit", "breaker/poles", "circuit.poles", _INT, circuit)
     add("circuit", "info/name", "circuit.name", _LITERAL, circuit)
     add("circuit", "info/spaces", "circuit.tabs", _DERIVED, "circuits._tabs parses the list of spaces", _listed_spaces)
     for position in ("first_position", "last_position"):
@@ -240,6 +256,23 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "panel.panel_positions: the occupied spaces decide the range where the table lacks the model",
         )
     add("circuit", "info/nominal-voltage", "circuit.nominal_voltage_v", _IDENTITY, circuit)
+    for label in ("tags", "locations"):
+        add(
+            "circuit",
+            f"info/{label}",
+            f"circuit.{label}",
+            _DERIVED,
+            "circuits._comma_list: the stripped, non-empty items in published order, else None",
+            _listed_items,
+        )
+    add(
+        "circuit",
+        "info/dedicated",
+        "circuit.dedicated",
+        _DERIVED,
+        "circuits._optional_flag: true or false as published, else None",
+        _wire_boolean,
+    )
     add(
         "circuit",
         "breaker/protection-functions",
@@ -256,6 +289,15 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         "circuits._feeds_role: a member of FEEDS_ROLES as published, else None",
         _feeds_role,
     )
+    for role in ("circuit", OUTSIDE_PANEL_ROLE):
+        add(
+            role,
+            "connection/connection-point",
+            "circuit.connection_point",
+            _DERIVED,
+            "circuits._connection_point: a member of CONNECTION_POINTS as published, else None",
+            _connection_point,
+        )
     for node, shared in (("meter", "circuit.meter_shared_with"), ("switch", "circuit.relay_shared_with")):
         add(
             "circuit",

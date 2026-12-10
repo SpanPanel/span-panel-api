@@ -39,8 +39,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from span_panel_api.models import (
+    CONNECTION_POINTS,
     FEEDS_ROLES,
     PROTECTION_FUNCTIONS,
+    ConnectionPoint,
     FeedsRole,
     ProtectionFunction,
     SpanCircuitSnapshot,
@@ -57,10 +59,13 @@ from span_panel_api_schema_1.const import (
     PRIORITY_OFF_GRID,
     PRIORITY_SOC_THRESHOLD,
     PROP_ACTIVE_POWER,
+    PROP_CONNECTION_POINT,
     PROP_CURRENT,
+    PROP_DEDICATED,
     PROP_EXPORTED_ENERGY,
     PROP_FEEDS_ROLE,
     PROP_IMPORTED_ENERGY,
+    PROP_LOCATIONS,
     PROP_MANAGED,
     PROP_NAME,
     PROP_NOMINAL_VOLTAGE,
@@ -73,6 +78,7 @@ from span_panel_api_schema_1.const import (
     PROP_RELAY_REQUESTER,
     PROP_SHARED_WITH_DEVICE_IDS,
     PROP_SPACES,
+    PROP_TAGS,
     UNKNOWN,
 )
 from span_panel_api_schema_1.description import declared_settable, node_properties
@@ -85,6 +91,9 @@ if TYPE_CHECKING:
 
 _SHED_PRIORITIES: Final = frozenset({PRIORITY_OFF_GRID, PRIORITY_SOC_THRESHOLD})
 """The `load-shed/priority` values the panel sheds a circuit by; see the module docstring."""
+
+_HOMIE_BOOLEANS: Final[dict[str, bool]] = {"true": True, "false": False}
+"""The two values of a Homie `boolean`, as `_optional_flag` reads them."""
 
 
 def _text(device: DiscoveredDevice, node: str, prop: str, default: str = "") -> str:
@@ -130,12 +139,16 @@ def _optional_flag(device: DiscoveredDevice, node: str, prop: str) -> bool | Non
     for the relay properties where absence has a defined meaning. It is wrong
     for `pcs/managed`, which the capability marks `MAY`: a circuit that says
     nothing about PCS participation has not said it is unmanaged, and reporting
-    `False` would put that claim on a dashboard.
+    `False` would put that claim on a dashboard. `info/dedicated` is the same:
+    a circuit that publishes no flag has not said it serves more than one load.
+
+    Only a Homie boolean, `true` or `false`, is a published answer. Any other
+    value is read as unpublished rather than as `False`, for the same reason.
     """
     raw = device.get_property(node, prop)
-    if raw is None or raw == "":
+    if raw is None:
         return None
-    return str(raw).strip().lower() == "true"
+    return _HOMIE_BOOLEANS.get(str(raw).strip().lower())
 
 
 def _optional_integer(device: DiscoveredDevice, node: str, prop: str) -> int | None:
@@ -290,6 +303,22 @@ def _feeds_role(device: DiscoveredDevice) -> FeedsRole | None:
     return next((role for role in FEEDS_ROLES if role == published), None)
 
 
+def _connection_point(device: DiscoveredDevice) -> ConnectionPoint | None:
+    """The declared `connection/connection-point`, or None when unpublished or outside `CONNECTION_POINTS`."""
+    published = _text(device, NODE_CONNECTION, PROP_CONNECTION_POINT)
+    return next((point for point in CONNECTION_POINTS if point == published), None)
+
+
+def _comma_list(device: DiscoveredDevice, node: str, prop: str) -> tuple[str, ...] | None:
+    """A comma-separated list as published: each item stripped, in order, without empty items.
+
+    None when the property is unpublished or no item remains, so an empty value,
+    a lone comma or spaces never read as a list that names nothing.
+    """
+    items = tuple(item.strip() for item in _text(device, node, prop).split(","))
+    return tuple(item for item in items if item) or None
+
+
 def _protection_functions(device: DiscoveredDevice) -> tuple[ProtectionFunction, ...] | None:
     """The published `breaker/protection-functions`, in order, or None when unpublished.
 
@@ -340,7 +369,7 @@ def build_circuit(
     instant_power_w = None if raw_power is None else (0.0 if raw_power == 0.0 else frame * raw_power)
     imported_wh = _number(device, NODE_METER, PROP_IMPORTED_ENERGY)
     exported_wh = _number(device, NODE_METER, PROP_EXPORTED_ENERGY)
-    poles = _number(device, NODE_BREAKER, PROP_POLES)
+    poles = _optional_integer(device, NODE_BREAKER, PROP_POLES)
 
     relay_controllable = _relay_controllable(device)
     priority = _text(device, NODE_LOAD_SHED, PROP_PRIORITY, UNKNOWN)
@@ -370,10 +399,16 @@ def build_circuit(
         nominal_voltage_v=_number(device, NODE_INFO, PROP_NOMINAL_VOLTAGE),
         protection_functions=_protection_functions(device),
         feeds_role=_feeds_role(device),
+        poles=poles,
+        tags=_comma_list(device, NODE_INFO, PROP_TAGS),
+        locations=_comma_list(device, NODE_INFO, PROP_LOCATIONS),
+        dedicated=_optional_flag(device, NODE_INFO, PROP_DEDICATED),
+        connection_point=_connection_point(device),
         meter_shared_with=_shared_with(device, NODE_METER, circuit_ids),
         relay_shared_with=_shared_with(device, NODE_SWITCH, circuit_ids),
         # Unknown without a pole count: a meter outside the panel has no
         # breaker, and a breaker whose count has not arrived has not said.
+        # Read from the same count as `poles`, so the two never disagree.
         is_240v=None if poles is None else poles >= 2,
         current_a=_number(device, NODE_METER, PROP_CURRENT),
         breaker_rating_a=_number(device, NODE_BREAKER, PROP_RATING),

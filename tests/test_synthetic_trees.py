@@ -186,6 +186,25 @@ def test_a_declared_feeds_role_is_valued_as_given() -> None:
     assert topics["c-1"]["connection/feeds-role"] == "NOT_A_ROLE"
 
 
+def test_the_circuit_labels_are_declared_only_where_given_and_valued_as_given() -> None:
+    labels = {
+        "breaker/poles": "two",
+        "info/tags": "A,B,",
+        "info/locations": " , ",
+        "info/dedicated": "yes",
+        "connection/connection-point": "OTHER",
+    }
+    plain = tree(panel(), hosted_circuit("c-1", (1, 3)))
+    given = tree(
+        panel(),
+        hosted_circuit("c-1", (1, 3), poles="two", tags="A,B,", locations=" , ", dedicated="yes", connection_point="OTHER"),
+    )
+
+    assert plain["c-1"]["breaker/poles"] == "2"
+    assert not (set(labels) - {"breaker/poles"}) & _declared(plain, "c-1")
+    assert {path: given["c-1"][path] for path in labels} == labels
+
+
 def test_a_shared_pair_names_each_other_on_one_space() -> None:
     first, second = shared_pair("c-1", "c-2", space=4)
     topics = tree(panel(), first, second)

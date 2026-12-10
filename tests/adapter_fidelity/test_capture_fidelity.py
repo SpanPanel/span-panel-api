@@ -45,17 +45,12 @@ def _not_carried_yet(field_name: str) -> str:
 
 
 DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
-    RowKey("circuit", "connection/connection-point"): _not_carried_yet("circuit.connection_point"),
     RowKey("circuit", "connection/count"): _NODE_RULE,
     RowKey("circuit", "connection/feeds-device-type"): _PEER_TYPE,
-    RowKey("circuit", "info/dedicated"): _NODE_RULE,
-    RowKey("circuit", "info/locations"): _NODE_RULE,
-    RowKey("circuit", "info/tags"): _NODE_RULE,
     RowKey("lugs-downstream", "connection/feeds-role"): _NODE_RULE,
     RowKey("lugs-upstream", "connection/count"): _not_carried_yet("the unit_count of the device the lugs name"),
     RowKey("lugs-upstream", "connection/fed-by-device-type"): _not_carried_yet("panel.lugs_fed_by_device_type"),
     RowKey("lugs-upstream", "connection/service-rating"): _NODE_RULE,
-    RowKey("meter-outside-panel", "connection/connection-point"): _not_carried_yet("circuit.connection_point"),
     RowKey("panel", "info/address-lines"): _SITE,
     RowKey("panel", "info/data-model-version"): _DISPATCH,
     RowKey("panel", "info/latitude"): _SITE,
@@ -68,9 +63,6 @@ DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
 """The valued rows a drop rule covers in some reference capture, each reviewed, with why dropping it is right."""
 
 DROPPED_BY_THE_NODE_RULE: Final = (
-    RowKey("circuit", "info/tags"),
-    RowKey("circuit", "info/locations"),
-    RowKey("circuit", "info/dedicated"),
     RowKey("circuit", "connection/backed-up"),
     RowKey("lugs-upstream", "connection/service-rating"),
     RowKey("lugs-downstream", "connection/feeds-role"),

@@ -463,6 +463,15 @@ def test_a_circuit_that_does_not_publish_participation_reports_none(property_id:
     assert getattr(circuit, f"pcs_{property_id}") is None
 
 
+@pytest.mark.parametrize("published", ["yes", "1", ""])
+def test_a_managed_flag_that_is_not_a_wire_boolean_reports_none(published: str) -> None:
+    """Only `true` or `false` answers; any other value has not said the circuit is unmanaged."""
+    tree = _mutable_tree()
+    tree[MANAGED_CIRCUIT][f"{NODE}/managed"] = published
+
+    assert _snapshot(tree).circuits[MANAGED_CIRCUIT].pcs_managed is None
+
+
 def test_a_circuit_with_no_pcs_node_participates_in_nothing() -> None:
     circuit = _snapshot(_without_node(_mutable_tree(), MANAGED_CIRCUIT)).circuits[MANAGED_CIRCUIT]
 

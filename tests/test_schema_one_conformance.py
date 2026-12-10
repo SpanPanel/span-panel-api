@@ -241,6 +241,22 @@ _SPAN_EXTENSIONS: dict[tuple[str, str], str] = {
         "a circuit's rated voltage. Not in the public info catalog (0.3); the panel declares "
         "it on the circuit's identity node."
     ),
+    (const.NODE_INFO, "tags"): (
+        "the kinds of load a circuit serves, as a comma-separated list. Not in the public info "
+        "catalog (0.3); the panel declares it on the circuit's identity node."
+    ),
+    (const.NODE_INFO, "locations"): (
+        "where in the home a circuit serves, as a comma-separated list. Not in the public info "
+        "catalog (0.3); the panel declares it on the circuit's identity node."
+    ),
+    (const.NODE_INFO, "dedicated"): (
+        "whether a circuit was commissioned to serve a single load. Not in the public info "
+        "catalog (0.3); the panel declares it on the circuit's identity node."
+    ),
+    (const.NODE_CONNECTION, "connection-point"): (
+        "whether the enclosure hosts a circuit in a breaker space or only measures it. Not in "
+        "the public connection catalog (0.2); the panel declares it on the circuit's connection node."
+    ),
     ("config", "max-charge-current"): (
         "the EVSE's commissioned charge-current ceiling, in SPAN's pre-catalog spelling. "
         "No `config` capability exists upstream at all; the catalogued surface is "
@@ -318,6 +334,26 @@ _NOT_EXERCISED_BY_THE_EMITTER: dict[tuple[str, str], str] = {
         "reference tree declares no role on any circuit; the reference captures declare it on "
         "their circuits and leave it unvalued there, so the values are driven by synthetic trees in "
         "test_schema_one_feeds_role.py."
+    ),
+    ("info", "tags"): (
+        "a circuit's load-type tags, which the emitter's reference tree does not declare. The "
+        "reference captures publish them, and test_circuit_fields_captures.py reads them from "
+        "each of them."
+    ),
+    ("info", "locations"): (
+        "where a circuit serves, which the emitter's reference tree does not declare. The "
+        "reference captures publish it, and test_circuit_fields_captures.py reads it from each "
+        "of them."
+    ),
+    ("info", "dedicated"): (
+        "whether a circuit serves a single load, which the emitter's reference tree does not "
+        "declare. The reference captures publish it, and test_circuit_fields_captures.py reads "
+        "it from each of them."
+    ),
+    ("connection", "connection-point"): (
+        "whether the enclosure hosts a circuit or only measures it, which the emitter's "
+        "reference tree does not declare. The reference captures publish it, and "
+        "test_circuit_fields_captures.py reads it from each of them."
     ),
 }
 

@@ -24,6 +24,12 @@ type FeedsRole = Literal["LOADS", "SUBPANEL", "SOLAR", "STORAGE", "GENERATOR", "
 FEEDS_ROLES: Final[tuple[FeedsRole, ...]] = ("LOADS", "SUBPANEL", "SOLAR", "STORAGE", "GENERATOR", "MIXED", "UNUSED")
 """Every `FeedsRole`, for reading a wire value into one."""
 
+type ConnectionPoint = Literal["BRANCH", "MONITORED"]
+"""Whether the enclosure hosts a circuit or only measures it, as `connection/connection-point` declares it."""
+
+CONNECTION_POINTS: Final[tuple[ConnectionPoint, ...]] = ("BRANCH", "MONITORED")
+"""Every `ConnectionPoint`, for reading a wire value into one."""
+
 type ProtectionFunction = Literal["OVERCURRENT", "SHORT_CIRCUIT", "GROUND_FAULT", "ARC_FAULT"]
 """One protection a circuit's breaker provides, as `breaker/protection-functions` lists it."""
 
@@ -144,6 +150,44 @@ class SpanCircuitSnapshot:
     publishes a value outside `FEEDS_ROLES`. Reported as declared and nothing
     more: `device_type` stays as published, so a circuit whose role is solar is
     still a circuit. The flat schema declares no roles.
+    """
+
+    poles: int | None = None
+    """The number of poles of the circuit's breaker, from `breaker/poles`.
+
+    `None` where the circuit declares no pole count, has not published it, or
+    publishes one that is not a number: a meter outside the panel has no
+    breaker. `is_240v` is read from the same count. The flat schema publishes
+    no count.
+    """
+    tags: tuple[str, ...] | None = None
+    """The kinds of load the circuit serves, from `info/tags`.
+
+    The comma-separated items as published, each stripped, in published order,
+    without empty items. `None` where the circuit declares no tags, has not
+    published them, or publishes no item, so never `()`.
+    """
+    locations: tuple[str, ...] | None = None
+    """Where in the home the circuit serves, from `info/locations`.
+
+    Read as `tags` is.
+    """
+    dedicated: bool | None = None
+    """Whether the circuit was commissioned as serving a single load, from `info/dedicated`.
+
+    `True` or `False` as the wire boolean says. `None` where the circuit
+    declares no such flag, has not published it, or publishes a value other
+    than `true` or `false`, so never `False` for a flag the panel has not set.
+    """
+    connection_point: ConnectionPoint | None = None
+    """Whether the enclosure hosts the circuit or only measures it, from `connection/connection-point`.
+
+    `BRANCH` for a circuit in a breaker space, `MONITORED` for one the
+    enclosure only meters. `None` where the circuit declares none, has not
+    published it, or publishes a value outside `CONNECTION_POINTS`. Reported as
+    published: `measures_outside_panel` is still read from whether the circuit
+    declares breaker spaces, as it is on firmware that publishes no connection
+    point, and not from this. The flat schema declares none.
     """
 
 

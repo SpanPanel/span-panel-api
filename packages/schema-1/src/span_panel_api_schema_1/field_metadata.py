@@ -135,8 +135,16 @@ _PROPERTY_FIELD_MAP: tuple[tuple[str, str, str, str], ...] = (
     (TYPE_CIRCUIT, NODE_METER, "exported-energy", "circuit.consumed_energy_wh"),
     (TYPE_CIRCUIT, NODE_BREAKER, "rating", "circuit.breaker_rating_a"),
     (TYPE_CIRCUIT, NODE_BREAKER, "poles", "circuit.is_240v"),
+    (TYPE_CIRCUIT, NODE_BREAKER, "poles", "circuit.poles"),
     (TYPE_CIRCUIT, NODE_BREAKER, "protection-functions", "circuit.protection_functions"),
     (TYPE_CIRCUIT, NODE_INFO, "nominal-voltage", "circuit.nominal_voltage_v"),
+    # The circuit's labels and where it sits. Unitless, like `protection-functions`
+    # above; the row states the datatype a consumer presents each by, and takes the
+    # property out of discovery.
+    (TYPE_CIRCUIT, NODE_INFO, "tags", "circuit.tags"),
+    (TYPE_CIRCUIT, NODE_INFO, "locations", "circuit.locations"),
+    (TYPE_CIRCUIT, NODE_INFO, "dedicated", "circuit.dedicated"),
+    (TYPE_CIRCUIT, NODE_CONNECTION, "connection-point", "circuit.connection_point"),
     # --- Circuit `connection` -> the DER the circuit feeds ---------------------
     # The one place a row's device type and its field path deliberately disagree.
     # v1.0 states the enclosure/DER relationship on the *circuit*, so the panel's
@@ -192,6 +200,10 @@ _OPTIONAL_PROPERTIES: frozenset[str] = frozenset(
         "panel.upstream_protection_rating_a",
         "circuit.nominal_voltage_v",
         "circuit.protection_functions",
+        "circuit.tags",
+        "circuit.locations",
+        "circuit.dedicated",
+        "circuit.connection_point",
     }
 )
 """Rows whose property a device may leave out of a node it does declare.

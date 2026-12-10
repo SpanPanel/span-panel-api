@@ -97,8 +97,8 @@ def test_a_non_finite_upstream_protection_rating_reads_none(value: str) -> None:
 
 
 @pytest.mark.parametrize("value", _NON_FINITE)
-def test_a_non_finite_ceiling_bounds_no_write(value: str) -> None:
-    """A ceiling that is not a number is not published, so only the limit's declared range applies."""
+def test_a_non_finite_ceiling_refuses_every_write(value: str) -> None:
+    """The charger declares a ceiling and its value cannot be read, so no write is known to be inside it."""
     adapter = _adapter(_EVSE, "config/max-charge-current", value)
 
-    assert adapter.evse_charge_limit_payload(_charger_key(), 20) == "20"
+    assert adapter.evse_charge_limit_payload(_charger_key(), 20) is None

@@ -647,6 +647,12 @@ class SchemaOneAdapter:
         cannot be read as an integer range, bounds nothing extra and the
         ceiling rule above still holds.
 
+        **Refuses every value while a declared ceiling cannot be read.** A
+        charger that declares a ceiling and has not published it, or has
+        published a value that is not a finite number, states a protection this
+        cannot check, so no write is published until it can be. Allowing the
+        write would treat an unreadable hardware limit as no limit at all.
+
         A charger that declares no ceiling is not second-guessed — the catalog
         makes `installer-max` a SHOULD, and the values that bound the write are
         the ones the panel published, not ones this library invents. With no
@@ -658,9 +664,10 @@ class SchemaOneAdapter:
             return None
         device, surface, limit = writable
         ceiling = surface.ceiling
-        commissioned = None if ceiling is None else integer(device, surface.node, ceiling.property_id)
-        if commissioned is not None and amps > commissioned:
-            return None
+        if ceiling is not None:
+            commissioned = integer(device, surface.node, ceiling.property_id)
+            if commissioned is None or amps > commissioned:
+                return None
         if limit.bounds is not None:
             minimum, maximum = limit.bounds
             if (minimum is not None and amps < minimum) or (maximum is not None and amps > maximum):

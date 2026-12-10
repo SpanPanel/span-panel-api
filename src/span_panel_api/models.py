@@ -1737,6 +1737,23 @@ class SpanPanelSnapshot:
     published. `None` where the panel has not published it, and on the flat
     schema, which declares none.
     """
+    structure_fingerprint: str | None = None
+    """A digest of the panel's declared structure: which devices its tree holds and what each declares. v1.0 only.
+
+    It changes when a device is added or removed or a device's `$description`
+    changes what it declares, and at no other time. A value never moves it,
+    and neither does a description republished with only its `version` changed
+    (a timestamp the panel stamps when it generates its descriptions, so at a
+    restart) or its device `name` (a rename, which reaches a consumer through
+    the name itself). Derived from the descriptions rather than counted, so the
+    same tree gives the same digest after a reconnect or a rebuilt client, and
+    taken only from a tree the adapter holds whole, so it is never the digest
+    of a tree still arriving.
+
+    Opaque: compare it for equality, never parse it. `None` on a snapshot no
+    adapter has filled in: the flat schema's, one from an adapter that
+    predates the field, a snapshot built by hand.
+    """
 
 
 class MaskedTreeMetadata(TypedDict):

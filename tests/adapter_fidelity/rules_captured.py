@@ -46,6 +46,7 @@ _SHARED: Final = frozenset(
         "ctl.priority_target",
         "panel.publishes_shared_meters",
         "panel.publishes_solar_roles",
+        "panel.structure_fingerprint",
         "pv.device_id",
         "pv.node_id",
         "pv_inverter.device_id",

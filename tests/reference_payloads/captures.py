@@ -19,8 +19,9 @@ check by what each tree declares (the selectors below), and read the values they
 expect from the same `CaptureTree` they replay. No capture name, device id or
 value belongs in a test.
 
-`with_second_battery` and `with_second_reference` build, from a capture's tree,
-shapes no capture holds; `snapshot_of` replays the result. The tests that use
+`with_second_battery`, `with_second_reference`, `with_description_edited` and
+`without_device` build, from a capture's tree, shapes no capture holds;
+`snapshot_of` replays the result. The tests that use
 them are kept apart from the capture properties, in files of their own.
 """
 
@@ -255,6 +256,37 @@ def with_second_reference(tree: MutableTree, *, battery_id: str) -> MutableTree:
         raise ValueError("no circuit declares an unvalued connection/feeds-device-id")
     changed = {device_id: dict(topics) for device_id, topics in tree.items()}
     changed[circuit][_FEEDS_DEVICE_ID] = battery_id
+    return changed
+
+
+def with_description_edited(tree: MutableTree, device_id: str, edit: Callable[[dict[str, object]], None]) -> MutableTree:
+    """The tree with one device's `$description` as `edit` changes it: a description the panel republished.
+
+    `edit` changes the parsed description in place. Every other topic, the
+    device's values included, is kept as it was.
+    """
+    description = _description_of(tree, device_id)
+    edit(description)
+    changed = {source: dict(topics) for source, topics in tree.items()}
+    changed[device_id]["$description"] = json.dumps(description)
+    return changed
+
+
+def without_device(tree: MutableTree, device_id: str) -> MutableTree:
+    """The tree with one childless device gone and its parent no longer declaring it: a device the panel removed."""
+    if _children_of(_description_of(tree, device_id)):
+        raise ValueError(f"{device_id!r} declares children; remove them first")
+    parent = _description_of(tree, device_id).get("parent")
+    if not isinstance(parent, str) or parent not in tree:
+        raise ValueError(f"{device_id!r} names no parent in the tree")
+    changed = with_description_edited(
+        tree,
+        parent,
+        lambda description: description.update(
+            children=[child for child in _children_of(description) if child != device_id]
+        ),
+    )
+    del changed[device_id]
     return changed
 
 

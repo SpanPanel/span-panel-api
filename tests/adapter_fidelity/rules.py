@@ -605,6 +605,10 @@ _DERIVATIONS: Final = (
         "panel.publishes_shared_meters",
         "snapshot.build_snapshot: whether any circuit's description declares meter/shared-with-device-ids, not a value",
     ),
+    Derivation(
+        "panel.structure_fingerprint",
+        "fingerprint.structure_fingerprint: a digest of every device's description, not of any value",
+    ),
     Derivation("battery.device_id", "devices.build_battery: the battery's device id"),
     Derivation("pv.device_id", "devices.build_pv: the inverter's device id"),
     Derivation("pv.node_id", "devices.pv_inverter_key: the feeding circuit's id, else the inverter's device id"),

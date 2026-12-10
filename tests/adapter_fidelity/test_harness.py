@@ -81,8 +81,10 @@ def plant(monkeypatch: pytest.MonkeyPatch) -> Callable[[Plant], None]:
     """Change every snapshot the adapter builds."""
 
     def install(change: Plant) -> None:
-        def planted(panel: DiscoveredDevice, children: list[DiscoveredDevice]) -> SpanPanelSnapshot:
-            return change(build_snapshot(panel, children))
+        def planted(
+            panel: DiscoveredDevice, children: list[DiscoveredDevice], *, structure_fingerprint: str | None = None
+        ) -> SpanPanelSnapshot:
+            return change(build_snapshot(panel, children, structure_fingerprint=structure_fingerprint))
 
         monkeypatch.setattr(adapter_module, "build_snapshot", planted)
 

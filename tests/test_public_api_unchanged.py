@@ -95,7 +95,9 @@ EXPECTED_PUBLIC_API = {
     # `feedthrough_feeds_role` (typed by the `FeedsRole` exported below),
     # `lugs_fed_by_device_type` and `data_model_version`. Purely additive --
     # each defaults to `None`, the flat schema declares none of them, and no
-    # name is added here.
+    # name is added here. It also gains `structure_fingerprint`, a digest of
+    # the declared tree; defaulted to `None`, which the flat schema leaves, and
+    # computed by the schema-1 adapter alone.
     "SpanPanelSnapshot",
     # Added 2026-08-19: the enclosure's Power Control System (UL 3141 import
     # limiting). Purely additive for the same reason as the MID -- no flat panel

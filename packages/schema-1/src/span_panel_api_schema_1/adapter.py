@@ -50,6 +50,7 @@ from span_panel_api_schema_1.const import (
 from span_panel_api_schema_1.description import declared_settable, declares_class, device_type, node_properties
 from span_panel_api_schema_1.devices import feed_circuit_ids
 from span_panel_api_schema_1.field_metadata import build_field_metadata
+from span_panel_api_schema_1.fingerprint import structure_fingerprint
 from span_panel_api_schema_1.panel import integer, positions_outside_model, text
 from span_panel_api_schema_1.snapshot import TreeRoles, build_snapshot, harmonised_evse_keys
 from span_panel_api_schema_1.transport import ControllerRoutes, control_target
@@ -182,8 +183,12 @@ class SchemaOneAdapter:
         self._awaiting: tuple[str, ...] = ()
         # Readiness as last computed, or None once the tree has changed since.
         self._ready: bool | None = None
+        # The structure fingerprint as last digested, or None once the tree
+        # has changed since: the dirty flag `_tree_changed` sets.
+        self._structure_fingerprint: str | None = None
         self._controller.set_on_property_changed_callback(self._on_property_changed)
-        # Every event that can change what `is_ready()` answers; see there.
+        # Every event that can change what `is_ready()` answers, and every one
+        # that can change the declared structure; see there and `_tree_changed`.
         self._controller.set_on_device_discovered_callback(self._tree_changed)
         self._controller.set_on_device_state_changed_callback(self._tree_changed)
         self._controller.set_on_device_removed_callback(self._tree_changed)
@@ -312,9 +317,23 @@ class SchemaOneAdapter:
 
     def build_snapshot(self) -> SpanPanelSnapshot:
         root = self._require_root()
-        snapshot = build_snapshot(root, self._children())
+        children = self._children()
+        snapshot = build_snapshot(root, children, structure_fingerprint=self._current_structure_fingerprint(root, children))
         self._report_positions_outside_model(snapshot)
         return snapshot
+
+    def _current_structure_fingerprint(self, root: DiscoveredDevice, children: list[DiscoveredDevice]) -> str:
+        """The structure fingerprint, digested again only after a tree event.
+
+        Called once `_require_root` has found the tree ready, so the digest is
+        always of a whole tree: while a declared device has yet to describe
+        itself no snapshot is built and nothing is digested. Snapshots between
+        tree events, in real-time mode one per property message, read the
+        cached string.
+        """
+        if self._structure_fingerprint is None:
+            self._structure_fingerprint = structure_fingerprint([root, *children])
+        return self._structure_fingerprint
 
     def _report_positions_outside_model(self, snapshot: SpanPanelSnapshot) -> None:
         """Warn once per panel when its circuits occupy spaces outside its model's range.
@@ -815,5 +834,15 @@ class SchemaOneAdapter:
             callback(device_id, node_id, property_id, value)
 
     def _tree_changed(self, *_event: object) -> None:
-        """Forget the remembered readiness. Accepts any of the Controller's tree events."""
+        """Forget the remembered readiness and structure fingerprint. Accepts any of the Controller's tree events.
+
+        Of the four events registered here, two are how the declared structure
+        changes in ebus-sdk 0.22.0: a `$description` received, which is the only
+        path a declaration enters the tree by, and a device removed, which the
+        SDK reports both for a cleared `$state` and for every descendant it
+        drops when a parent stops declaring it. A device first discovered, or
+        changing state, changes no declaration, so the digest that follows
+        finds the structure it found before.
+        """
         self._ready = None
+        self._structure_fingerprint = None

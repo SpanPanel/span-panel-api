@@ -183,8 +183,14 @@ def _battery_for(batteries: Sequence[SpanBatterySnapshot]) -> SpanBatterySnapsho
     )
 
 
-def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) -> SpanPanelSnapshot:
-    """Build a full snapshot from the panel and its descendants."""
+def build_snapshot(
+    panel: DiscoveredDevice, children: list[DiscoveredDevice], *, structure_fingerprint: str | None = None
+) -> SpanPanelSnapshot:
+    """Build a full snapshot from the panel and its descendants.
+
+    `structure_fingerprint` is carried through as given: the adapter digests
+    the tree when it changes, not once per snapshot (see `fingerprint.py`).
+    """
     roles = TreeRoles(children)
     upstream = find_lugs(roles.lugs, upstream=True)
     downstream = find_lugs(roles.lugs, upstream=False)
@@ -410,6 +416,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         # `TreeRoles` surfaces here rather than vanishing from both.
         adopted_devices=build_adopted_devices(children),
         extension_properties=extension_properties,
+        structure_fingerprint=structure_fingerprint,
         evse={
             key: build_evse(device, feeds, node_id=key, feed_statuses=feed_statuses)
             for device, key in harmonised_evse_keys(roles.evse).items()

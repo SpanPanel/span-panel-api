@@ -320,6 +320,20 @@ def circuit_fed_batteries(tree: CaptureTree) -> Mapping[str, str]:
     return fed
 
 
+def named_by_connection(tree: CaptureTree, owner: str) -> str | None:
+    """The device `owner`'s connection names: a circuit's `connection/feeds-device-id`, a lugs device's `connection/fed-by-device-id`.
+
+    The two references the panel values, and so the two `unit_counts` reads.
+    None for any other device type, and where the reference is unpublished.
+    """
+    device_type = tree.device_type(owner)
+    if device_type == _TYPE_CIRCUIT:
+        return tree.value(owner, _FEEDS_DEVICE_ID)
+    if device_type == _TYPE_LUGS:
+        return tree.value(owner, _FED_BY_DEVICE_ID)
+    return None
+
+
 def feeds_awaited_for_unplaced_inverters(tree: CaptureTree) -> tuple[str, ...]:
     """Circuits that declare `connection/feeds-device-id` and publish none, while an inverter is unplaced.
 

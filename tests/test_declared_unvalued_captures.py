@@ -31,6 +31,7 @@ _LUGS_TYPE = "energy.ebus.device.lugs"
 _DER_TYPES = frozenset({_BATTERY_TYPE, "energy.ebus.device.pv", "energy.ebus.device.evse"})
 
 _MODEL = "info/model"
+_SERIAL = "info/serial-number"
 _DIRECTION = "info/direction"
 _FED_BY_DEVICE_ID = "connection/fed-by-device-id"
 _FEEDS_DEVICE_ID = "connection/feeds-device-id"
@@ -48,6 +49,15 @@ def _unvalued_models(tree: CaptureTree) -> tuple[str, ...]:
         if tree.device_type(device_id) in _DER_TYPES
         and tree.declares(device_id, _MODEL)
         and tree.value(device_id, _MODEL) is None
+    )
+
+
+def _unvalued_serials(tree: CaptureTree) -> tuple[str, ...]:
+    """Batteries that declare a serial and publish none: their key is still to come."""
+    return tuple(
+        battery_id
+        for battery_id in _batteries(tree)
+        if tree.declares(battery_id, _SERIAL) and tree.value(battery_id, _SERIAL) is None
     )
 
 
@@ -89,17 +99,20 @@ def test_the_captures_hold_a_battery_that_has_not_reported() -> None:
 def _graced(tree: CaptureTree) -> dict[str, str]:
     """Device id -> the declared, unvalued `node/property` the adapter waits on for the grace only.
 
-    A DER's model, and the feed of a circuit while some inverter is unplaced.
+    A DER's model, a battery's serial, and the feed of a circuit while some
+    inverter is unplaced. A battery missing both is reported for its model.
+    Exact, so a capture whose batteries publish their serials waits on none.
     """
     return {
+        **dict.fromkeys(_unvalued_serials(tree), _SERIAL),
         **dict.fromkeys(_unvalued_models(tree), _MODEL),
         **dict.fromkeys(feeds_awaited_for_unplaced_inverters(tree), _FEEDS_DEVICE_ID),
     }
 
 
 @pytest.mark.parametrize("stem", CAPTURES)
-def test_the_model_and_feed_waits_release_after_the_grace(stem: str, caplog: pytest.LogCaptureFixture) -> None:
-    """A declared model or feed that is never published holds connecting for the grace only.
+def test_the_model_serial_and_feed_waits_release_after_the_grace(stem: str, caplog: pytest.LogCaptureFixture) -> None:
+    """A declared model, serial or feed that is never published holds connecting for the grace only.
 
     Before the grace has run the device is still waited on, so a value landing in
     the same burst as the rest of the tree still makes the first snapshot; in an

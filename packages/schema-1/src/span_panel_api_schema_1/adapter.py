@@ -391,13 +391,12 @@ class SchemaOneAdapter:
         and firmware version has arrived, a feed, model or serial still unvalued
         after the grace is taken as absent and reported once per device at
         INFO, rather than the transport warning after the full name timeout.
-        An inverter whose feed
-        was taken as absent is keyed by its device id, and a battery whose
-        serial was, by its feeding circuit or device id; a model fills device
-        metadata only, so one that lands later moves nothing. Each device's
-        grace starts when it is first waited on alone and restarts whenever a
-        name or firmware version is missing again, so a device that appears
-        after another's grace has run gets a whole grace of its own.
+        An inverter whose feed was taken as absent is keyed by its device id,
+        and a battery whose serial was, by its feeding circuit or device id; a
+        model fills device metadata only, so one that lands later moves nothing.
+        Each device's grace starts when it is first waited on alone and restarts
+        whenever a name or firmware version is missing again, so a device that
+        appears after another's grace has run gets a whole grace of its own.
         """
         roles = TreeRoles(self._children())
         missing = [

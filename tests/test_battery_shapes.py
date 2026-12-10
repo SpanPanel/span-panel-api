@@ -22,6 +22,7 @@ from reference_payloads.captures import (
     capture_snapshot,
     capture_tree,
     circuit_fed_batteries,
+    named_by_connection,
     snapshot_of,
     tree_of,
     with_second_battery,
@@ -35,7 +36,6 @@ from span_panel_api_schema_1.snapshot import _battery_for
 _BESS_TYPE = "energy.ebus.device.bess"
 _SERIAL = "info/serial-number"
 _COUNT = "connection/count"
-_REFERENCES = ("connection/feeds-device-id", "connection/fed-by-device-id")
 _SECOND = "zz-second-battery"
 """A device id after any capture's battery id, so the battery a capture publishes keeps the lower id."""
 _EARLIER = "00-earlier-battery"
@@ -58,9 +58,7 @@ def _first_stem(*, circuit_fed: bool = False, counted: bool = False) -> tuple[st
         if circuit_fed and battery not in circuit_fed_batteries(tree):
             continue
         if counted and not any(
-            tree.value(owner, _COUNT) is not None
-            for owner in tree.devices
-            if any(tree.value(owner, reference) == battery for reference in _REFERENCES)
+            tree.value(owner, _COUNT) is not None for owner in tree.devices if named_by_connection(tree, owner) == battery
         ):
             continue
         return stem, battery

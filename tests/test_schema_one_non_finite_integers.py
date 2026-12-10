@@ -15,7 +15,7 @@ from dataclasses import replace
 
 import pytest
 
-from reference_payloads.captures import CAPTURES, capture_tree, snapshot_of, tree_of
+from reference_payloads.captures import CAPTURES, capture_tree, named_by_connection, snapshot_of, tree_of
 from reference_payloads.schema_one import parent_child_tree, replay
 from reference_payloads.synthetic_trees import PANEL_ID, lugs, panel, tree
 from span_panel_api import SpanEvseSnapshot, SpanPanelSnapshot
@@ -121,10 +121,9 @@ def _counted_owner() -> tuple[str, str, str]:
         for owner in captured.devices:
             if captured.value(owner, "connection/count") is None:
                 continue
-            for reference in ("connection/feeds-device-id", "connection/fed-by-device-id"):
-                named = captured.value(owner, reference)
-                if named in captured.devices and captured.device_type(named) == "energy.ebus.device.bess":
-                    return stem, owner, named
+            named = named_by_connection(captured, owner)
+            if named is not None and named in captured.devices and captured.device_type(named) == "energy.ebus.device.bess":
+                return stem, owner, named
     raise AssertionError("no capture values a count on the connection naming a battery")
 
 

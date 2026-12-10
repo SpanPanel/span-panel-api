@@ -1,7 +1,7 @@
 """Each battery and inverter carries the unit count of the one connection naming it, over every reference capture.
 
 A circuit names a device through its `connection/feeds-device-id`, a lugs
-device through either that or its `connection/fed-by-device-id`. Where exactly
+device through its `connection/fed-by-device-id`. Where exactly
 one does, the record carries that connection's `connection/count` and whether
 it declares one; where several do, no count and `False`; where none does,
 `None` for both. Each expectation is read from the capture being replayed.
@@ -11,24 +11,16 @@ from __future__ import annotations
 
 import pytest
 
-from reference_payloads.captures import CAPTURES, CaptureTree, capture_snapshot, capture_tree
+from reference_payloads.captures import CAPTURES, CaptureTree, capture_snapshot, capture_tree, named_by_connection
 
-_CIRCUIT_TYPE = "energy.ebus.device.circuit"
-_LUGS_TYPE = "energy.ebus.device.lugs"
 _BESS_TYPE = "energy.ebus.device.bess"
 _PV_TYPE = "energy.ebus.device.pv"
-_REFERENCES = ("connection/feeds-device-id", "connection/fed-by-device-id")
 _COUNT = "connection/count"
 
 
 def _naming(tree: CaptureTree, device_id: str) -> list[str]:
     """The circuits and lugs devices whose connection names `device_id`."""
-    return [
-        owner
-        for owner in tree.devices
-        if tree.device_type(owner) in (_CIRCUIT_TYPE, _LUGS_TYPE)
-        and any(tree.value(owner, reference) == device_id for reference in _REFERENCES)
-    ]
+    return [owner for owner in tree.devices if named_by_connection(tree, owner) == device_id]
 
 
 def _expected(tree: CaptureTree, device_id: str) -> tuple[int | None, bool | None]:

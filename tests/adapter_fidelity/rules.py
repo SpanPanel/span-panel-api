@@ -354,14 +354,6 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         "snapshot.build_snapshot, devices.feed_circuit_ids and devices.unit_counts: the circuit's label, "
         "and the fed DER's feeding circuit, key, position and unit count",
     )
-    add(
-        "circuit",
-        "connection/fed-by-device-id",
-        ANY_LEAF,
-        _DERIVED,
-        "devices.connection_status_for and devices.unit_counts: a device the circuit names takes "
-        "the circuit's link status and unit count, or no count where another connection names it too",
-    )
     unit_count = "devices.unit_counts: the count of the one connection naming the device"
     for owner in ("circuit", "lugs-upstream", "lugs-downstream"):
         for der in ("battery", "pv", "pv_inverter"):
@@ -450,8 +442,7 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "connection/feeds-device-id",
             ANY_LEAF,
             _DERIVED,
-            "devices.resolve_relative_position and devices.unit_counts: a DER fed through the feedthrough "
-            "is in the panel, and takes the lugs' unit count",
+            "devices.resolve_relative_position: a DER fed through the feedthrough is in the panel",
         )
     add(
         "lugs-upstream",

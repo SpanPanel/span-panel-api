@@ -272,8 +272,9 @@ class SpanPVSnapshot:
     unit_count: int | None = None
     """How many physical units stand behind this inverter, from the `connection/count` of the connection naming it.
 
-    Read where exactly one circuit or lugs device names the inverter, through
-    its `connection/feeds-device-id` or `connection/fed-by-device-id`. `None`
+    Read where exactly one circuit or lugs device names the inverter: a
+    circuit through its `connection/feeds-device-id`, a lugs device through its
+    `connection/fed-by-device-id`, the two references the panel values. `None`
     where that connection declares no count or has not published it, where no
     connection or more than one names the inverter (the specification sums flow
     across connection points, never counts), on a `pv` that describes several

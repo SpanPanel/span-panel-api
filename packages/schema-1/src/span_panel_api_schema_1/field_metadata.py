@@ -555,8 +555,8 @@ _CONSUMED_OFF_SNAPSHOT: dict[tuple[str, str, str], str] = {
         "assertion first, and the write target of set_dominant_power_source_target"
     ),
     (TYPE_LUGS, NODE_CONNECTION, "feeds-device-id"): (
-        "the downstream-lugs feedthrough branch of resolve_relative_position, and "
-        "the lugs side of unit_counts (devices.py), which no producer currently reaches"
+        "the downstream-lugs feedthrough branch of resolve_relative_position "
+        "(devices.py), which no producer currently reaches"
     ),
 }
 """Declarations this library reads by a route no snapshot field can show.

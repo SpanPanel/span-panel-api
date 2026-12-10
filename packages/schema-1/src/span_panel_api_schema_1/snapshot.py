@@ -234,7 +234,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
     # How many units stand behind each DER, from the one circuit or lugs
     # connection that names it. Read once, like `feeds`, and handed to every
     # battery and inverter.
-    counts = unit_counts([*roles.lugs, *roles.circuits])
+    counts = unit_counts(roles.circuits, roles.lugs)
 
     # Grid answers are read from the MID rather than derived, per the recorded
     # decision. `device_types` resolves `grid-forming-entity` to a device class, which

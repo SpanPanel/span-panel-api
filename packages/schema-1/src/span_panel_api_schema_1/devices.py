@@ -186,31 +186,33 @@ class DeclaredCount(NamedTuple):
     """Whether the connection's description declares `connection/count`, valued or not."""
 
 
-def unit_counts(owners: Sequence[DiscoveredDevice]) -> dict[str, DeclaredCount]:
+def unit_counts(circuits: Sequence[DiscoveredDevice], lugs: Sequence[DiscoveredDevice]) -> dict[str, DeclaredCount]:
     """The unit count of every device a circuit or lugs connection names, by device id.
 
-    A connection names a device through its `connection/feeds-device-id`, as a
-    circuit names the DER it feeds, or its `connection/fed-by-device-id`, as the
-    upstream lugs name a battery ahead of them; either property is read on every
-    owner. Where exactly one owner names a device, the device takes that owner's `connection/count`
-    and whether the owner declares one. Where two or more do, it takes no count
-    and `declared=False`: the specification (`capabilities/connection.md`) sums
-    flow across the connection points of one device, never counts, so no count
-    can be read for it. A device no owner names is absent, which leaves both of
-    its record's fields `None`.
+    Two references name a device: a circuit's `connection/feeds-device-id`, the
+    DER it feeds, and a lugs device's `connection/fed-by-device-id`, the device
+    ahead of the upstream lugs (a battery, wherever one is valued). They are the
+    two the panel values. A circuit's
+    `connection/fed-by-*` and the lugs' `connection/feeds-device-*` are declared
+    but never valued, so they are not read here until a capture values them.
+
+    Where exactly one owner names a device, the device takes that owner's
+    `connection/count` and whether the owner declares one. Where two or more
+    do, it takes no count and `declared=False`: the specification
+    (`capabilities/connection.md`) sums flow across the connection points of
+    one device, never counts, so no count can be read for it. A device no owner
+    names is absent, which leaves both of its record's fields `None`.
 
     Never derived from how many devices of a type the tree holds, and never
-    defaulted to 1. `owners` is every circuit and lugs device, scanned once per
-    snapshot.
+    defaulted to 1. Scanned once per snapshot.
     """
     naming: dict[str, list[DiscoveredDevice]] = {}
-    for owner in owners:
-        named = {
-            reference
-            for prop in (PROP_FEEDS_DEVICE_ID, PROP_FED_BY_DEVICE_ID)
-            if (reference := text(owner, NODE_CONNECTION, prop))
-        }
-        for device_id in named:
+    references = [
+        *((circuit, PROP_FEEDS_DEVICE_ID) for circuit in circuits),
+        *((lug, PROP_FED_BY_DEVICE_ID) for lug in lugs),
+    ]
+    for owner, prop in references:
+        if device_id := text(owner, NODE_CONNECTION, prop):
             naming.setdefault(device_id, []).append(owner)
     counts: dict[str, DeclaredCount] = {}
     for device_id, named_by in naming.items():

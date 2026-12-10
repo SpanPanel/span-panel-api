@@ -37,8 +37,10 @@ DIVERGENT: Final[Mapping[str, str]] = {
     f"{_ACCEPTANCE}::test_the_shipped_tree_has_the_other_model_shape": _DEVICE_TYPE_AS_PUBLISHED,
     f"{_ACCEPTANCE}::test_the_shipped_tree_reports_its_other_model_only_properties_as_discovered": (
         "a circuit's info/tags, info/locations and info/dedicated are read into tags, locations and "
-        "dedicated, and the upstream lugs' connection/overcurrent-protection into "
-        "upstream_protection_rating_a, so each is an addressed property rather than a discovered one"
+        "dedicated, the upstream lugs' connection/overcurrent-protection and connection/service-rating "
+        "into upstream_protection_rating_a and service_rating_a, and the downstream lugs' "
+        "connection/feeds-role into feedthrough_feeds_role, so each is an addressed property rather "
+        "than a discovered one"
     ),
     f"{_RATE_LIMIT}::test_raises_the_rate_limit_class_with_its_status": _RETRY_AFTER_IN_SECONDS,
     f"{_RATE_LIMIT}::test_retry_after_is_none_without_a_usable_header": _RETRY_AFTER_IN_SECONDS,

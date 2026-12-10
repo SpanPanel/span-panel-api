@@ -162,8 +162,8 @@ schema document and could not answer the question this exists to ask.
 report, and a smaller report looks exactly like a panel with nothing new on it.
 
 `test_schema_one_discovery.py` closes that by experiment: it republishes every property the reference tree declares with a legal different value, rebuilds the snapshot through the real mapper, and asserts both directions — every claimed-read property moves
-a snapshot field, and every reported property moves none. `_CONSUMED_OFF_SNAPSHOT` holds the three declarations consumed by a route no snapshot field can show (tier-1 dispatch, the shadowed islanding tier, the unreached feedthrough branch); each names the
-code that reads it, and each fails the day its property does move a field.
+a snapshot field, and every reported property moves none. `_CONSUMED_OFF_SNAPSHOT` holds the two declarations consumed by a route no snapshot field can show (the shadowed islanding tier, the unreached feedthrough branch); each names the code that reads it,
+and each fails the day its property does move a field.
 
 ### A masked tree for diagnostics
 

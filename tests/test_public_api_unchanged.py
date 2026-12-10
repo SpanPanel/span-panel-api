@@ -85,6 +85,11 @@ EXPECTED_PUBLIC_API = {
     # Purely additive -- no flat panel publishes a MID, so nothing existing changes.
     "SpanMidSnapshot",
     "SpanPVSnapshot",
+    # Unchanged 2026-12-10: `SpanPanelSnapshot` gains `service_rating_a`,
+    # `feedthrough_feeds_role` (typed by the `FeedsRole` exported below),
+    # `lugs_fed_by_device_type` and `data_model_version`. Purely additive --
+    # each defaults to `None`, the flat schema declares none of them, and no
+    # name is added here.
     "SpanPanelSnapshot",
     # Added 2026-08-19: the enclosure's Power Control System (UL 3141 import
     # limiting). Purely additive for the same reason as the MID -- no flat panel

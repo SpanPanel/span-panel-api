@@ -53,6 +53,5 @@ def test_the_shipped_tree_reports_its_unread_properties_as_discovered() -> None:
     assert "discovered.circuit/connection/backed-up" in discovered
     for path in ("info/tags", "info/locations", "info/dedicated"):
         assert f"discovered.circuit/{path}" not in discovered
-    for prop in ("service-rating", "feeds-role"):
-        assert f"discovered.lugs/connection/{prop}" in discovered
-    assert "discovered.lugs/connection/overcurrent-protection" not in discovered
+    for prop in ("service-rating", "feeds-role", "fed-by-device-type", "overcurrent-protection"):
+        assert f"discovered.lugs/connection/{prop}" not in discovered

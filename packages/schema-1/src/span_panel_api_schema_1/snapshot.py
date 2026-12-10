@@ -250,6 +250,9 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         main_relay_state=fields.main_relay_state,
         instant_grid_power_w=fields.instant_grid_power_w,
         lugs_at_service_entrance=fields.lugs_at_service_entrance,
+        feedthrough_feeds_role=fields.feedthrough_feeds_role,
+        lugs_fed_by_device_type=fields.lugs_fed_by_device_type,
+        data_model_version=fields.data_model_version,
         feedthrough_power_w=fields.feedthrough_power_w,
         main_meter_energy_consumed_wh=fields.main_meter_energy_consumed_wh,
         main_meter_energy_produced_wh=fields.main_meter_energy_produced_wh,
@@ -286,6 +289,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         busbar_current_a=fields.busbar_current_a,
         frequency_hz=fields.frequency_hz,
         upstream_protection_rating_a=fields.upstream_protection_rating_a,
+        service_rating_a=fields.service_rating_a,
         first_position=first_position,
         last_position=last_position,
         publishes_solar_roles=any(

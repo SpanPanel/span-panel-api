@@ -36,9 +36,10 @@ import logging
 import math
 from typing import TYPE_CHECKING, NamedTuple
 
-from span_panel_api.models import SpanPcsSnapshot
+from span_panel_api.models import FEEDS_ROLES, FeedsRole, SpanPcsSnapshot
 from span_panel_api_schema_1.const import (
     CLOUD_CONNECTED,
+    DEVICE_TYPE_PREFIX,
     NODE_BREAKER,
     NODE_CONNECTION,
     NODE_DOOR,
@@ -64,10 +65,13 @@ from span_panel_api_schema_1.const import (
     PROP_CAPABLE,
     PROP_CLOUD_CONNECTION,
     PROP_CONFIDENCE,
+    PROP_DATA_MODEL_VERSION,
     PROP_ENABLED,
     PROP_ETHERNET,
     PROP_EXPORTED_ENERGY,
     PROP_FED_BY_DEVICE_ID,
+    PROP_FED_BY_DEVICE_TYPE,
+    PROP_FEEDS_ROLE,
     PROP_FIRMWARE_VERSION,
     PROP_FREQUENCY,
     PROP_FULL_CHARGE_TIME_TO_PRIORITY_SHED,
@@ -82,6 +86,7 @@ from span_panel_api_schema_1.const import (
     PROP_RATING,
     PROP_RELAY,
     PROP_SERIAL_NUMBER,
+    PROP_SERVICE_RATING,
     PROP_STATE,
     PROP_TIME_TO_PRIORITY_SHED,
     PROP_TOTAL_TIME_REMAINING,
@@ -184,6 +189,16 @@ def optional_flag(device: DiscoveredDevice | None, node: str, prop: str) -> bool
     if raw == "":
         return None
     return raw == "true"
+
+
+def feeds_role(device: DiscoveredDevice | None) -> FeedsRole | None:
+    """The device's declared `connection/feeds-role`, or None when unpublished or outside `FEEDS_ROLES`.
+
+    One reader for the circuits and the downstream lugs, which declare the same
+    property on the same node, so the two cannot come to accept different values.
+    """
+    published = text(device, NODE_CONNECTION, PROP_FEEDS_ROLE)
+    return next((role for role in FEEDS_ROLES if role == published), None)
 
 
 def declares_node(device: DiscoveredDevice | None, node: str) -> bool:
@@ -440,6 +455,9 @@ class PanelFields:
     ) -> None:
         self.serial_number = text(panel, NODE_INFO, PROP_SERIAL_NUMBER, panel.device_id)
         self.firmware_version = text(panel, NODE_INFO, PROP_FIRMWARE_VERSION)
+        # The data model version the panel publishes, which the client also
+        # dispatches by; carried as published.
+        self.data_model_version = text(panel, NODE_INFO, PROP_DATA_MODEL_VERSION) or None
         # The enclosure's own build identity, for the device card a consumer
         # renders. `None` rather than a default when the panel does not publish
         # one: the consumer owns the fallback text it has always shown, and a
@@ -464,6 +482,9 @@ class PanelFields:
         self.busbar_current_a = number(panel, NODE_METER, PROP_BUSBAR_CURRENT)
         self.frequency_hz = number(panel, NODE_METER, PROP_FREQUENCY)
         self.upstream_protection_rating_a = integer(upstream_lugs, NODE_CONNECTION, PROP_OVERCURRENT_PROTECTION)
+        # The utility service size, a fact about the installation. Neither rating
+        # above falls back to it: each is the limit the panel states for itself.
+        self.service_rating_a = integer(upstream_lugs, NODE_CONNECTION, PROP_SERVICE_RATING)
         self.l1_voltage = number(panel, NODE_METER, PROP_VOLTAGE_A)
         self.l2_voltage = number(panel, NODE_METER, PROP_VOLTAGE_B)
         self.main_breaker_rating_a = integer(panel, NODE_BREAKER, PROP_RATING)
@@ -477,6 +498,12 @@ class PanelFields:
         # a given: a BESS wired ahead of the main lugs, or a panel fed by another
         # panel, puts a device between the utility and this meter.
         self.lugs_at_service_entrance = lugs_at_service_entrance(upstream_lugs)
+        # What the lugs say feeds them, as the eBus device class without its
+        # prefix. Their own statement, so it names a feeding device that is not
+        # on this tree, such as another panel, as well as one that is.
+        self.lugs_fed_by_device_type = (
+            text(upstream_lugs, NODE_CONNECTION, PROP_FED_BY_DEVICE_TYPE).removeprefix(DEVICE_TYPE_PREFIX) or None
+        )
 
         # No sign flip: the enclosure frame already reports import-positive, which
         # is what consumption means here.
@@ -497,6 +524,8 @@ class PanelFields:
         self.feedthrough_energy_produced_wh = number(downstream_lugs, NODE_METER, PROP_EXPORTED_ENERGY)
         self.downstream_l1_current_a = number(downstream_lugs, NODE_METER, PROP_CURRENT_A)
         self.downstream_l2_current_a = number(downstream_lugs, NODE_METER, PROP_CURRENT_B)
+        # What the feedthrough feeds, where nothing on it is a device of its own.
+        self.feedthrough_feeds_role = feeds_role(downstream_lugs)
 
         # Grid state moved to the MID device, which is where islanding is
         # actually decided. Absent when the panel has no MID.

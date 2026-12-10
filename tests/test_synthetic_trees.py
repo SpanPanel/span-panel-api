@@ -238,6 +238,22 @@ def test_the_readings_are_declared_only_where_given() -> None:
     assert read["c-1"]["breaker/protection-functions"] == "OVERCURRENT,GROUND_FAULT"
 
 
+def test_the_lugs_connection_facts_are_declared_only_where_given_and_valued_as_given() -> None:
+    facts = {
+        "connection/service-rating": "200",
+        "connection/feeds-role": "NOT_A_ROLE",
+        "connection/fed-by-device-type": "vendor.example.device",
+    }
+    plain = tree(panel(), lugs("DOWNSTREAM"))
+    given = tree(
+        panel(),
+        lugs("DOWNSTREAM", service_rating_a=200, feeds_role="NOT_A_ROLE", fed_by_device_type="vendor.example.device"),
+    )
+
+    assert not set(facts) & _declared(plain, "lugs-downstream")
+    assert {path: given["lugs-downstream"][path] for path in facts} == facts
+
+
 def test_the_panel_advertises_the_model_it_reports_unless_told_otherwise() -> None:
     def model_format(device_id: str, topics: RetainedTopicTree) -> object:
         return _nodes(topics, device_id)["info"]["model"]["format"]

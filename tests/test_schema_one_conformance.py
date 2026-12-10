@@ -330,10 +330,16 @@ _NOT_EXERCISED_BY_THE_EMITTER: dict[tuple[str, str], str] = {
         "test_panel_properties_captures.py reads them from each of them."
     ),
     ("connection", "feeds-role"): (
-        "what a circuit feeds when that is not itself a device on the tree. The emitter's "
-        "reference tree declares no role on any circuit; the reference captures declare it on "
-        "their circuits and leave it unvalued there, so the values are driven by synthetic trees in "
-        "test_schema_one_feeds_role.py."
+        "what a circuit or the feedthrough lugs feed when that is not itself a device on the "
+        "tree. The emitter's reference tree declares no role anywhere. The reference captures "
+        "declare it on their circuits and leave it unvalued there, so a circuit's values are "
+        "driven by synthetic trees in test_schema_one_feeds_role.py; they value it on their "
+        "downstream lugs, and test_panel_fields_captures.py reads it from each of them."
+    ),
+    ("connection", "service-rating"): (
+        "the utility service rating at the upstream lugs, which the emitter's reference tree "
+        "does not declare. The reference captures publish it, and test_panel_fields_captures.py "
+        "reads it from each of them."
     ),
     ("info", "tags"): (
         "a circuit's load-type tags, which the emitter's reference tree does not declare. The "

@@ -28,7 +28,6 @@ _PEER_TYPE: Final = (
     "the declared type of the device the record names, which the library reads from that device's own "
     "$description when it sorts the tree"
 )
-_DISPATCH: Final = "chooses which adapter parses the tree, so it is consumed before any snapshot exists"
 _NODE_RULE: Final = (
     "an identity or topology property, which extension.build_extension_properties skips by node: "
     "a label or a wiring fact, never a reading"
@@ -47,12 +46,8 @@ def _not_carried_yet(field_name: str) -> str:
 DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
     RowKey("circuit", "connection/count"): _NODE_RULE,
     RowKey("circuit", "connection/feeds-device-type"): _PEER_TYPE,
-    RowKey("lugs-downstream", "connection/feeds-role"): _NODE_RULE,
     RowKey("lugs-upstream", "connection/count"): _not_carried_yet("the unit_count of the device the lugs name"),
-    RowKey("lugs-upstream", "connection/fed-by-device-type"): _not_carried_yet("panel.lugs_fed_by_device_type"),
-    RowKey("lugs-upstream", "connection/service-rating"): _NODE_RULE,
     RowKey("panel", "info/address-lines"): _SITE,
-    RowKey("panel", "info/data-model-version"): _DISPATCH,
     RowKey("panel", "info/latitude"): _SITE,
     RowKey("panel", "info/locality"): _SITE,
     RowKey("panel", "info/longitude"): _SITE,
@@ -62,11 +57,7 @@ DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
 }
 """The valued rows a drop rule covers in some reference capture, each reviewed, with why dropping it is right."""
 
-DROPPED_BY_THE_NODE_RULE: Final = (
-    RowKey("circuit", "connection/backed-up"),
-    RowKey("lugs-upstream", "connection/service-rating"),
-    RowKey("lugs-downstream", "connection/feeds-role"),
-)
+DROPPED_BY_THE_NODE_RULE: Final = (RowKey("circuit", "connection/backed-up"),)
 """Properties the library reads into nothing on purpose, by the identity and topology node rule."""
 
 

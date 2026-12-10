@@ -156,6 +156,8 @@ _DECLARATIONS: Final[NodeDeclarations] = {
             "format": "LOADS,SUBPANEL,SOLAR,STORAGE,GENERATOR,MIXED,UNUSED",
         },
         "overcurrent-protection": {"name": "Overcurrent protection rating", "datatype": "integer", "unit": "A"},
+        "service-rating": {"name": "Utility service rating", "datatype": "integer", "unit": "A"},
+        "fed-by-device-type": {"name": "Type of the device feeding this connection", "datatype": "string"},
         "connection-point": {"name": "Hosted or only measured", "datatype": "enum", "format": "BRANCH,MONITORED"},
     },
     "soc": {
@@ -239,10 +241,21 @@ def panel(
     )
 
 
-def lugs(direction: Literal["UPSTREAM", "DOWNSTREAM"], *, overcurrent_protection_a: int | None = None) -> SyntheticDevice:
+def lugs(
+    direction: Literal["UPSTREAM", "DOWNSTREAM"],
+    *,
+    overcurrent_protection_a: int | None = None,
+    service_rating_a: int | None = None,
+    feeds_role: str | None = None,
+    fed_by_device_type: str | None = None,
+) -> SyntheticDevice:
     """A lugs device, `lugs-upstream` or `lugs-downstream`.
 
-    Its overcurrent-protection rating is declared only when given.
+    Its overcurrent-protection rating, service rating, feeds role and the type of
+    the device feeding it are each declared only when given, in either
+    direction. The role and the type are published exactly as given, so an
+    out-of-set role or a type outside the eBus device classes can be published
+    too.
     """
     values = {
         "info/direction": direction,
@@ -250,8 +263,14 @@ def lugs(direction: Literal["UPSTREAM", "DOWNSTREAM"], *, overcurrent_protection
         "meter/imported-energy": _number(0.0),
         "meter/exported-energy": _number(0.0),
     }
-    if overcurrent_protection_a is not None:
-        values["connection/overcurrent-protection"] = str(overcurrent_protection_a)
+    for path, published in (
+        ("connection/overcurrent-protection", None if overcurrent_protection_a is None else str(overcurrent_protection_a)),
+        ("connection/service-rating", None if service_rating_a is None else str(service_rating_a)),
+        ("connection/feeds-role", feeds_role),
+        ("connection/fed-by-device-type", fed_by_device_type),
+    ):
+        if published is not None:
+            values[path] = published
     return SyntheticDevice(
         device_id=f"lugs-{direction.lower()}",
         device_type=_TYPE_LUGS,

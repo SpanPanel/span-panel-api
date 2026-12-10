@@ -1368,6 +1368,15 @@ class SpanPanelSnapshot:
     From the upstream lugs' `connection/overcurrent-protection`; `None` where
     they declare none or have not published it.
     """
+    service_rating_a: int | None = None
+    """The utility service rating (the service size) at the upstream lugs, in amperes. v1.0 only.
+
+    From the upstream lugs' `connection/service-rating`; `None` where they
+    declare none or have not published it. A fact about the installation, not
+    a limit this library judges against: `main_breaker_rating_a` and
+    `upstream_protection_rating_a` stay what the panel publishes for them, and
+    neither falls back to this.
+    """
 
     first_position: int | None = None
     """The panel's first breaker position. v1.0 only.
@@ -1598,7 +1607,35 @@ class SpanPanelSnapshot:
     the lugs as grid; naming the device would invite a second, weaker inference
     about *what* is upstream, which the enclosure-chain case cannot support --
     the feeding device is another panel with its own tree, not a child of this
-    one.
+    one. The lugs do state the feeding device's class themselves, which needs
+    no device on this tree: `lugs_fed_by_device_type` carries that statement
+    beside this answer, never as an input to it.
+    """
+
+    feedthrough_feeds_role: FeedsRole | None = None
+    """What the feedthrough lugs feed, as the downstream lugs' `connection/feeds-role` declares it. v1.0 only.
+
+    `None` where the panel has no downstream lugs, they declare no role or
+    have not published it, or publish a value outside `FEEDS_ROLES`. `UNUSED`
+    is a published answer: the feedthrough was surveyed and nothing is
+    connected to it.
+    """
+    lugs_fed_by_device_type: str | None = None
+    """The class of the device feeding the upstream lugs, e.g. `bess` or `distribution-enclosure`. v1.0 only.
+
+    The upstream lugs' `connection/fed-by-device-type` with the eBus device
+    class prefix `energy.ebus.device.` removed; a type outside that prefix is
+    kept as published. `None` where the lugs declare none or have not
+    published it, or publish it empty. The type is the lugs' own statement,
+    so it names the class of a feeding device that is not on this panel's tree,
+    such as another panel.
+    """
+    data_model_version: str | None = None
+    """The eBus data model version the panel publishes, from its `info/data-model-version`. v1.0 only.
+
+    The same value the client dispatches the panel to its adapter by, as
+    published. `None` where the panel has not published it, and on the flat
+    schema, which declares none.
     """
 
 

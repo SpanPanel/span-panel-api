@@ -40,10 +40,8 @@ from typing import TYPE_CHECKING, Final
 
 from span_panel_api.models import (
     CONNECTION_POINTS,
-    FEEDS_ROLES,
     PROTECTION_FUNCTIONS,
     ConnectionPoint,
-    FeedsRole,
     ProtectionFunction,
     SpanCircuitSnapshot,
     device_id_order,
@@ -63,7 +61,6 @@ from span_panel_api_schema_1.const import (
     PROP_CURRENT,
     PROP_DEDICATED,
     PROP_EXPORTED_ENERGY,
-    PROP_FEEDS_ROLE,
     PROP_IMPORTED_ENERGY,
     PROP_LOCATIONS,
     PROP_MANAGED,
@@ -82,7 +79,7 @@ from span_panel_api_schema_1.const import (
     UNKNOWN,
 )
 from span_panel_api_schema_1.description import declared_settable, node_properties
-from span_panel_api_schema_1.panel import declares_node, integer
+from span_panel_api_schema_1.panel import declares_node, feeds_role, integer
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -286,12 +283,6 @@ def relay_is_settable(device: DiscoveredDevice) -> bool:
     return _settable(device, NODE_SWITCH, PROP_RELAY) and _relay_controllable(device)
 
 
-def _feeds_role(device: DiscoveredDevice) -> FeedsRole | None:
-    """The declared `connection/feeds-role`, or None when unpublished or outside the role set."""
-    published = _text(device, NODE_CONNECTION, PROP_FEEDS_ROLE)
-    return next((role for role in FEEDS_ROLES if role == published), None)
-
-
 def _connection_point(device: DiscoveredDevice) -> ConnectionPoint | None:
     """The declared `connection/connection-point`, or None when unpublished or outside `CONNECTION_POINTS`."""
     published = _text(device, NODE_CONNECTION, PROP_CONNECTION_POINT)
@@ -387,7 +378,7 @@ def build_circuit(
         relative_position=relative_position,
         nominal_voltage_v=_number(device, NODE_INFO, PROP_NOMINAL_VOLTAGE),
         protection_functions=_protection_functions(device),
-        feeds_role=_feeds_role(device),
+        feeds_role=feeds_role(device),
         poles=poles,
         tags=_comma_list(device, NODE_INFO, PROP_TAGS),
         locations=_comma_list(device, NODE_INFO, PROP_LOCATIONS),

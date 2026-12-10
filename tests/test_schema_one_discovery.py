@@ -378,7 +378,7 @@ def test_discovery_finds_every_declaration_nothing_reads() -> None:
     """The converse, so an over-broad addressed table cannot shrink the report.
 
     Together with the test above this pins the output exactly: discovery is the
-    set of declarations that move no snapshot field, less the three routes that
+    set of declarations that move no snapshot field, less the two routes that
     are consumed where no snapshot field can show it.
     """
     moved = _moved()

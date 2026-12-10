@@ -4,8 +4,9 @@ The transforms and the drop reasons are the ones every cell shares
 (`rules.TRANSFORMS`, `rules.DROPS`): a transform states what the library does,
 whichever capture shows it. The derivations are only the ones these captures
 need, as `test_every_derivation_is_needed` holds them to, so they are chosen
-here rather than inherited. The deferral is the MAIN 32 cells' own, since the
-same wire shape reaches the same gap whichever cell replays it.
+here rather than inherited. The one deferral is the MAIN 32 cells' own, since
+the same wire shape reaches the same gap whichever cell replays it, and it
+applies only to a capture with that shape.
 
 Four of them are exceptions rather than derivations, and say so: the snapshot
 holds `"UNKNOWN"` in a `str` field where the panel publishes nothing for it.
@@ -14,7 +15,9 @@ fields become optional is a type question deferred past 3.8.0.
 
 `captured_rules` chooses a capture's rules by what its tree declares: where it
 declares several inverters, `pv` is their aggregate rather than the lone
-inverter, and its transforms say so.
+inverter, and its transforms say so; and the upstream lugs' link status is
+deferred only where it names no battery in the tree, so wherever the library
+reads it a dropped value is a silent drop, never a deferral.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import math
 from typing import Final
 
 from reference_payloads.captures import CaptureTree
-from span_panel_api_schema_1.const import TYPE_PV
+from span_panel_api_schema_1.const import TYPE_BESS, TYPE_LUGS, TYPE_PV
 
 from .harness import CellRules, Derivation, RowKey, Transform, TransformKind
 from .rules import DROPS, MAIN32_RULES, TRANSFORMS
@@ -98,10 +101,43 @@ _DERIVATIONS: Final = (
     ),
 )
 
-CAPTURED_RULES: Final = CellRules(
-    transforms=TRANSFORMS, derivations=_DERIVATIONS, drops=DROPS, deferred=MAIN32_RULES.deferred
-)
-"""The rules for a capture with at most one inverter, where `pv` is that inverter."""
+CAPTURED_RULES: Final = CellRules(transforms=TRANSFORMS, derivations=_DERIVATIONS, drops=DROPS, deferred={})
+"""What every capture's rules start from: `captured_rules` adds what a capture's own shape needs."""
+
+
+# --- the upstream lugs' link status ----------------------------------------
+
+LUGS_LINK_STATUS: Final = RowKey("lugs-upstream", "connection/fed-by-device-status")
+
+
+def upstream_lugs_link(tree: CaptureTree) -> tuple[str | None, str | None] | None:
+    """The upstream lugs' valued `(fed-by-device-id, fed-by-device-status)`, or None with no upstream lugs.
+
+    The lugs are recognised as the harness names their role: a lugs-typed device
+    whose `info/direction` reads `upstream`.
+    """
+    for device_id, device in tree.devices.items():
+        direction = (tree.value(device_id, "info/direction") or "").strip().lower()
+        if device.device_type.startswith(TYPE_LUGS) and direction == "upstream":
+            return (
+                tree.value(device_id, "connection/fed-by-device-id"),
+                tree.value(device_id, LUGS_LINK_STATUS.node_property),
+            )
+    return None
+
+
+def _link_status_reaches_nothing(tree: CaptureTree) -> bool:
+    """The upstream lugs value their link status, and their source is no battery in the tree.
+
+    `devices.connection_status_for` reads the status for the battery the lugs name
+    as their source; the status of a link to anything else reaches no snapshot
+    field (`MAIN32_RULES.deferred`).
+    """
+    link = upstream_lugs_link(tree)
+    if link is None or link[1] is None:
+        return False
+    source = link[0]
+    return not (source and source in tree.devices and tree.device_type(source) == TYPE_BESS)
 
 
 # --- several inverters ------------------------------------------------------
@@ -178,7 +214,7 @@ def _identifies_none(raw: str, value: object) -> bool:
     return value is None
 
 
-def _aggregate_rules(tree: CaptureTree, inverters: Sequence[str]) -> CellRules:
+def _aggregate_transforms(tree: CaptureTree, inverters: Sequence[str]) -> dict[RowKey, dict[str, Transform]]:
     def captured(row: RowKey) -> list[str | None]:
         return [tree.value(inverter, row.node_property) for inverter in inverters]
 
@@ -205,15 +241,20 @@ def _aggregate_rules(tree: CaptureTree, inverters: Sequence[str]) -> CellRules:
     for (key, family_name), transform in aggregate.items():
         assert family_name in transforms[key], f"{key} has no {family_name} transform to describe as the aggregate"
         transforms[key][family_name] = transform
-    return CellRules(
-        transforms=transforms,
-        derivations=CAPTURED_RULES.derivations,
-        drops=CAPTURED_RULES.drops,
-        deferred=CAPTURED_RULES.deferred,
-    )
+    return transforms
 
 
 def captured_rules(tree: CaptureTree) -> CellRules:
-    """The rules for one capture: `CAPTURED_RULES`, with `pv` as the aggregate where it declares several inverters."""
+    """The rules for one capture, from `CAPTURED_RULES` and what the capture's tree declares.
+
+    `pv` is the aggregate where the tree declares several inverters, and the
+    upstream lugs' link status is deferred only where it reaches nothing.
+    """
     inverters = [device_id for device_id in tree.devices if tree.device_type(device_id) == TYPE_PV]
-    return _aggregate_rules(tree, inverters) if len(inverters) > 1 else CAPTURED_RULES
+    deferred = {LUGS_LINK_STATUS: MAIN32_RULES.deferred[LUGS_LINK_STATUS]} if _link_status_reaches_nothing(tree) else {}
+    return CellRules(
+        transforms=_aggregate_transforms(tree, inverters) if len(inverters) > 1 else CAPTURED_RULES.transforms,
+        derivations=CAPTURED_RULES.derivations,
+        drops=CAPTURED_RULES.drops,
+        deferred=deferred,
+    )

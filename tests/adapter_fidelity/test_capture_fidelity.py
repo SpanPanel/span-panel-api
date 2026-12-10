@@ -22,7 +22,7 @@ import pytest
 from reference_payloads.captures import CAPTURES, capture_path, capture_tree
 
 from .harness import DropReason, Fate, FidelityReport, RowKey, run_cell
-from .rules_captured import CAPTURED_RULES, captured_rules
+from .rules_captured import CAPTURED_RULES, LUGS_LINK_STATUS, captured_rules, upstream_lugs_link
 
 _PEER_TYPE: Final = (
     "the declared type of the device the record names, which the library reads from that device's own "
@@ -93,15 +93,23 @@ def test_no_property_is_silently_dropped(stem: str) -> None:
 
 
 @pytest.mark.parametrize("stem", CAPTURES)
-def test_only_the_recorded_rows_are_deferred(stem: str) -> None:
-    """Only the deferral the rules record, with its reason, may hold a valued row back."""
-    assert set(_report(stem).deferred) <= set(CAPTURED_RULES.deferred)
+def test_exactly_the_capture_s_own_deferral_holds(stem: str) -> None:
+    """Each capture defers exactly what its rules defer for its shape, and nothing else.
+
+    Where the rules defer nothing, a dropped value is a silent drop; where they
+    defer a row the library maps, the row is not deferred and this fails.
+    """
+    assert set(_report(stem).deferred) == set(captured_rules(capture_tree(stem)).deferred)
 
 
-def test_every_deferral_is_seen() -> None:
-    """A deferral that no longer holds in any capture fails as surely as a new silent drop."""
-    seen = set().union(*(_report(stem).deferred for stem in CAPTURES))
-    assert seen == set(CAPTURED_RULES.deferred)
+def test_the_captures_hold_the_lugs_link_status_both_deferred_and_read() -> None:
+    """Some capture's upstream lugs value a link status the library reads, and some one it defers."""
+    valued = [stem for stem in CAPTURES if (link := upstream_lugs_link(capture_tree(stem))) and link[1] is not None]
+    deferred = {LUGS_LINK_STATUS in _report(stem).deferred for stem in valued}
+    mapped = {Fate.MAPPED in _report(stem).rows.get(LUGS_LINK_STATUS, ()) for stem in valued}
+
+    assert deferred == {True, False}
+    assert mapped == {True, False}
 
 
 @pytest.mark.parametrize("stem", CAPTURES)

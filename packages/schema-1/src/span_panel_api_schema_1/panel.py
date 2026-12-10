@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from typing import TYPE_CHECKING, NamedTuple
 
 from span_panel_api.models import SpanPcsSnapshot
@@ -150,11 +151,22 @@ def integer(device: DiscoveredDevice | None, node: str, prop: str) -> int | None
     Parsed through `float` first so a publisher that sends `3037.0` for an
     integer property still resolves — the datatype is a declaration about the
     quantity, and rejecting a decimal point would turn a formatting choice into
-    a missing entity. A value that is not a number at all yields `None`, which
-    is the same answer as not publishing: neither is a reading.
+    a missing entity. A value that is not a number at all, or that has no
+    integer (`nan`, `inf`; see `whole`), yields `None`, which is the same answer
+    as not publishing: neither is a reading.
     """
-    raw = number(device, node, prop)
-    return None if raw is None else int(raw)
+    return whole(number(device, node, prop))
+
+
+def whole(raw: float | None) -> int | None:
+    """A parsed number as the integer it truncates to, or `None` where it has none.
+
+    `nan`, `inf` and `-inf` parse as floats and have no integer, and converting
+    any of them raises. Each reads as unpublished instead, as any other value
+    that is not a number does, so one malformed value cannot take a snapshot
+    down.
+    """
+    return None if raw is None or not math.isfinite(raw) else int(raw)
 
 
 def flag(device: DiscoveredDevice | None, node: str, prop: str) -> bool:
@@ -454,8 +466,7 @@ class PanelFields:
         self.upstream_protection_rating_a = integer(upstream_lugs, NODE_CONNECTION, PROP_OVERCURRENT_PROTECTION)
         self.l1_voltage = number(panel, NODE_METER, PROP_VOLTAGE_A)
         self.l2_voltage = number(panel, NODE_METER, PROP_VOLTAGE_B)
-        rating = number(panel, NODE_BREAKER, PROP_RATING)
-        self.main_breaker_rating_a = None if rating is None else int(rating)
+        self.main_breaker_rating_a = integer(panel, NODE_BREAKER, PROP_RATING)
 
         self.power_flow_pv = number(panel, NODE_POWER_FLOWS, "pv")
         self.power_flow_battery = number(panel, NODE_POWER_FLOWS, "battery")

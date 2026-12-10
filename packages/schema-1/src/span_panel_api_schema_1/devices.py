@@ -78,7 +78,7 @@ from span_panel_api_schema_1.const import (
 )
 from span_panel_api_schema_1.description import declared_settable, node_properties
 from span_panel_api_schema_1.firmware import release_build
-from span_panel_api_schema_1.panel import integer, number, resolve_grid_forming_device_name, text
+from span_panel_api_schema_1.panel import integer, number, resolve_grid_forming_device_name, text, whole
 from span_panel_api_schema_1.transport import control_target
 
 if TYPE_CHECKING:
@@ -436,7 +436,7 @@ def _limit_target(evse: DiscoveredDevice, surface: ChargeLimitSurface | None) ->
     if raw is None or raw == "":
         return None
     try:
-        return int(float(raw))
+        return whole(float(raw))
     except TypeError, ValueError:
         return None
 

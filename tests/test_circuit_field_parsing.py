@@ -57,8 +57,9 @@ def test_connection_point_reads_only_a_known_value(wire: str, expected: str | No
     assert _circuit(hosted_circuit("c-1", (1,), connection_point=wire)).connection_point == expected
 
 
-def test_unparseable_poles_is_none() -> None:
-    circuit = _circuit(hosted_circuit("c-1", (1, 3), poles="two"))
+@pytest.mark.parametrize("wire", ["two", "nan", "inf", "-inf"])
+def test_unparseable_poles_is_none(wire: str) -> None:
+    circuit = _circuit(hosted_circuit("c-1", (1, 3), poles=wire))
 
     assert circuit.poles is None
     assert circuit.is_240v is None

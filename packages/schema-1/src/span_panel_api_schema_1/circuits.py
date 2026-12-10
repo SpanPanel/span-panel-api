@@ -82,7 +82,7 @@ from span_panel_api_schema_1.const import (
     UNKNOWN,
 )
 from span_panel_api_schema_1.description import declared_settable, node_properties
-from span_panel_api_schema_1.panel import declares_node
+from span_panel_api_schema_1.panel import declares_node, integer
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -149,17 +149,6 @@ def _optional_flag(device: DiscoveredDevice, node: str, prop: str) -> bool | Non
     if raw is None:
         return None
     return _HOMIE_BOOLEANS.get(str(raw).strip().lower())
-
-
-def _optional_integer(device: DiscoveredDevice, node: str, prop: str) -> int | None:
-    """An `integer` property, or `None` when it is absent or unparseable.
-
-    Parsed through `_number` for the reason `panel.integer` gives: a publisher
-    sending `1.0` for an integer property has made a formatting choice, not
-    withheld a reading.
-    """
-    raw = _number(device, node, prop)
-    return None if raw is None else int(raw)
 
 
 def declares_spaces(device: DiscoveredDevice) -> bool:
@@ -369,7 +358,7 @@ def build_circuit(
     instant_power_w = None if raw_power is None else (0.0 if raw_power == 0.0 else frame * raw_power)
     imported_wh = _number(device, NODE_METER, PROP_IMPORTED_ENERGY)
     exported_wh = _number(device, NODE_METER, PROP_EXPORTED_ENERGY)
-    poles = _optional_integer(device, NODE_BREAKER, PROP_POLES)
+    poles = integer(device, NODE_BREAKER, PROP_POLES)
 
     relay_controllable = _relay_controllable(device)
     priority = _text(device, NODE_LOAD_SHED, PROP_PRIORITY, UNKNOWN)
@@ -430,6 +419,6 @@ def build_circuit(
         # (`MUST_HAVE` / `NON_ESSENTIAL` / …). A circuit may participate in one
         # policy, both, or neither, so they are read separately and named apart.
         pcs_managed=_optional_flag(device, NODE_PCS, PROP_MANAGED),
-        pcs_priority=_optional_integer(device, NODE_PCS, PROP_PRIORITY),
+        pcs_priority=integer(device, NODE_PCS, PROP_PRIORITY),
         measures_outside_panel=outside,
     )

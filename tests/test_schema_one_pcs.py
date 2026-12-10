@@ -6,15 +6,17 @@ arbitration and publishes the *system* surface; a circuit publishes only its
 *participation*.
 
 **The capture is a PCS that is switched off, and that shapes every test here.**
-Every limit is `0.0`, every enablement `UNCONFIGURED`, every boolean `false`.
-Uniform data makes an assertion cheap to satisfy for the wrong reason: a field
-wired to the neighbouring property reports the identical value, and a parser
-that returned a zero of its own would agree with the wire by accident. So no
-test in this module rests on the captured values alone. Presence is asserted
-against the capture, and every *reading* is proved by republishing a value that
-differs from the captured one and from every sibling's, one property at a time,
-with the other fifteen fields pinned to their baseline. A field that read the
-wrong property moves when it should not, and that is what fails.
+Every boolean is `false`, and the limits are `0.0` and `UNCONFIGURED` but for
+two: the off-grid limit is commissioned, and the requested limit reads the
+`200.0` a panel publishes for one nobody set. Near-uniform data makes
+an assertion cheap to satisfy for the wrong reason: a field wired to the
+neighbouring property often reports the identical value, and a parser that
+returned a zero of its own would agree with the wire by accident. So no test in
+this module rests on the captured values alone. Presence is asserted against
+the capture, and every *reading* is proved by republishing a value that differs
+from the captured one, one property at a time, with the other fifteen fields
+pinned to their baseline. A field that read the wrong property does not move
+when its own is republished, or moves when another is, and that is what fails.
 """
 
 from __future__ import annotations
@@ -104,14 +106,18 @@ def _without_node(tree: dict[str, dict[str, str]], device_id: str = PANEL) -> di
 
 # Every panel property the capability publishes, paired with the field that
 # reads it and with a republished value chosen to be distinct from the captured
-# one *and* from every sibling's. Distinctness is the whole apparatus: against a
-# capture where all sixteen values are zeros, `false` and `UNCONFIGURED`, an
-# assertion that a field equals what was published is satisfied by fifteen wrong
-# wirings as easily as by the right one.
+# one *and* from every other republished value of its kind. Distinctness is the
+# whole apparatus: against a capture of mostly zeros, `false` and `UNCONFIGURED`,
+# an assertion that a field equals what was published is satisfied by many wrong
+# wirings as easily as by the right one. The first makes the field move when its
+# own property is republished; the second lets the all-at-once test tell the
+# families apart.
 #
 # The enablement enum has exactly four members and there are exactly four
-# constraint classes, so each family gets a different one; the limits get
-# unrelated decimals; and each boolean is flipped away from the captured value.
+# constraint classes, so each family gets a different one, none its captured
+# value (the off-grid limit's is `ENABLED`, the others' `UNCONFIGURED`); the
+# limits get unrelated decimals; and each boolean is flipped away from the
+# captured value.
 _PANEL_READS: tuple[tuple[str, str, str, object], ...] = (
     ("enabled", "enabled", "true", True),
     ("active", "active", "true", True),
@@ -124,7 +130,7 @@ _PANEL_READS: tuple[tuple[str, str, str, object], ...] = (
     ("operator-import-limit-enablement", "operator_import_limit_enablement", "DISABLED", "DISABLED"),
     ("operator-import-limit-active", "operator_import_limit_active", "true", True),
     ("off-grid-import-limit", "off_grid_import_limit_a", "33.75", 33.75),
-    ("off-grid-import-limit-enablement", "off_grid_import_limit_enablement", "UNSPECIFIED", "UNSPECIFIED"),
+    ("off-grid-import-limit-enablement", "off_grid_import_limit_enablement", "UNCONFIGURED", "UNCONFIGURED"),
     ("off-grid-import-limit-active", "off_grid_import_limit_active", "true", True),
     ("requested-import-limit", "requested_import_limit_a", "44.125", 44.125),
     (
@@ -163,19 +169,37 @@ def test_the_capture_is_a_pcs_that_is_switched_off() -> None:
     """The fact every test in this module is written around, asserted rather
     than assumed.
 
-    Uniform data is the hazard here: a wrong wiring reports the same value as a
-    right one, so no reading below is proved by comparing against the capture.
-    Were the capture ever retaken with a configured PCS, this fails first and
-    says so, rather than the mutation tests continuing to pass while the weaker
-    assertions they replace quietly became meaningful.
+    Near-uniform data is the hazard here: a wrong wiring often reports the same
+    value as a right one, so no reading below is proved by comparing against the
+    capture. Were the capture ever retaken with a configured PCS, this fails
+    first and says so, rather than the mutation tests continuing to pass while
+    the weaker assertions they replace quietly became meaningful.
+
+    Two values break the uniformity, and both are a real panel's: the off-grid
+    limit is commissioned (`reference_panel.yaml`, DIVERGENCE 4) and, on grid,
+    not active; and the requested limit nobody set reads `200.0`, as every
+    public SPAN capture publishes it.
     """
     pcs = _pcs(parent_child_tree())
 
-    assert pcs.enabled is False
-    assert pcs.active is False
-    assert pcs.binding_constraint == "NONE"
-    assert {value for name, value in _fields(pcs).items() if name.endswith("_limit_a")} == {0.0}
-    assert {value for name, value in _fields(pcs).items() if name.endswith("_enablement")} == {"UNCONFIGURED"}
+    assert _fields(pcs) == {
+        "enabled": False,
+        "active": False,
+        "import_limit_a": 0.0,
+        "binding_constraint": "NONE",
+        "feed_import_limit_a": 0.0,
+        "feed_import_limit_enablement": "UNCONFIGURED",
+        "feed_import_limit_active": False,
+        "operator_import_limit_a": 0.0,
+        "operator_import_limit_enablement": "UNCONFIGURED",
+        "operator_import_limit_active": False,
+        "off_grid_import_limit_a": 66.5,
+        "off_grid_import_limit_enablement": "ENABLED",
+        "off_grid_import_limit_active": False,
+        "requested_import_limit_a": 200.0,
+        "requested_import_limit_enablement": "UNCONFIGURED",
+        "requested_import_limit_active": False,
+    }
 
 
 def test_the_catalog_constraint_classes_are_the_ones_the_panel_declares() -> None:
@@ -210,13 +234,13 @@ def test_the_catalog_constraint_classes_are_the_ones_the_panel_declares() -> Non
 def test_republishing_one_property_moves_only_the_field_that_reads_it(
     property_id: str, attribute: str, republished: str, expected: object
 ) -> None:
-    """The load-bearing test of the module, and the answer to the uniform capture.
+    """The load-bearing test of the module, and the answer to the near-uniform capture.
 
     Two assertions, and the second is the one that bites. The first says the
     field followed the wire. The second says *no other field did* — which is
     what a field reading the neighbouring property fails, and what an assertion
-    against the captured zeros could never detect, since every sibling already
-    holds the value a wrong wiring would report.
+    against the captured values could rarely detect, since most siblings already
+    hold the value a wrong wiring would report.
     """
     baseline = _fields(_pcs(parent_child_tree()))
 
@@ -338,9 +362,9 @@ def test_a_panel_with_no_pcs_node_carries_no_pcs_at_all() -> None:
 
 def test_a_switched_off_pcs_is_still_a_pcs() -> None:
     """The distinction the node-presence gate exists to keep, and the reason it
-    cannot be a value gate: this capture publishes zeros throughout, and a
-    consumer that read those as absence would delete the entities of every panel
-    whose PCS is merely unconfigured."""
+    cannot be a value gate: this capture's PCS is switched off and publishes
+    mostly zeros, and a consumer that read those as absence would delete the
+    entities of every panel whose PCS is merely unconfigured."""
     assert _snapshot(parent_child_tree()).pcs is not None
 
 

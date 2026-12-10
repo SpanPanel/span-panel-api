@@ -9,6 +9,13 @@ number. A release here means this parser changed, never that the panel did.
 
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the last public release, never against the beta before it.
 
+## [Unreleased]
+
+### Changed
+
+- The shipped reference tree is recaptured with `ebus-panel-sim` 0.11.0, which publishes readings in the panel's number forms, nets each lug leg's current by the panel's row layout, reads `200.0` for an unset requested import limit and publishes the
+  off-grid import limit only where a panel commissions it, as the reference panel now does.
+
 ## [1.5.0]
 
 Requires `span-panel-api` **3.9.0 or newer**, whose snapshots carry the fields this parser now fills.

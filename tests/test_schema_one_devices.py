@@ -151,8 +151,8 @@ def test_battery_state_of_charge_and_energy() -> None:
 
     # Historically misnamed and kept that way: soe_percentage holds the
     # percentage, soe_kwh the energy.
-    assert battery.soe_percentage == pytest.approx(50.4104, rel=1e-4)
-    assert battery.soe_kwh == pytest.approx(6.8054, rel=1e-4)
+    assert battery.soe_percentage == pytest.approx(50.4)
+    assert battery.soe_kwh == pytest.approx(6.8)
     assert battery.nameplate_capacity_kwh == 13.5
     assert battery.vendor_name == "Span"
 

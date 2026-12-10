@@ -341,6 +341,12 @@ _NOT_EXERCISED_BY_THE_EMITTER: dict[tuple[str, str], str] = {
         "does not declare. The reference captures publish it, and test_panel_fields_captures.py "
         "reads it from each of them."
     ),
+    ("connection", "count"): (
+        "how many units stand behind the device a circuit or lugs connection names, which the "
+        "emitter's reference tree does not declare. The reference captures declare it on their "
+        "circuits and lugs and value it on some, and test_unit_count_captures.py reads it from "
+        "each of them."
+    ),
     ("info", "tags"): (
         "a circuit's load-type tags, which the emitter's reference tree does not declare. The "
         "reference captures publish them, and test_circuit_fields_captures.py reads them from "

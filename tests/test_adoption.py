@@ -492,16 +492,18 @@ def test_an_info_property_the_card_has_no_field_for_is_not_promoted_to_an_entity
 # -- Multiplicity is not adoption --------------------------------------------
 
 
-def test_a_second_bess_is_not_adopted() -> None:
-    """A modelled type arriving twice is a multiplicity limit, not an unmodelled device.
+def test_a_second_bess_is_modelled_not_adopted() -> None:
+    """A modelled type arriving twice is modelled twice, not adopted.
 
-    `TreeRoles` keeps the first BESS and silently ignores the rest, which is a
-    real gap -- but adopting the extra one would answer it with a machine-named
-    device card standing beside the curated Battery, describing the same
-    hardware. The gap stays visible as a gap instead.
+    `TreeRoles` keeps every BESS, and each is a record in `batteries`. Adopting
+    the second as well would stand a machine-named device card beside the
+    curated one describing the same hardware.
     """
     tree = _with(_tree(), "bess-2", _device("energy.ebus.device.bess", name="Second Battery"))
-    assert _snapshot(tree).adopted_devices == ()
+    snapshot = _snapshot(tree)
+
+    assert snapshot.adopted_devices == ()
+    assert {record.device_id for record in snapshot.batteries.values()} == {"bess", "bess-2"}
 
 
 # -- schema_0 adopts nothing -------------------------------------------------

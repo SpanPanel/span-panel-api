@@ -4,7 +4,8 @@ Each parses as a float and has no integer, so converting it would raise and
 take the whole snapshot down with one malformed value. Each integer the adapter
 reads is republished non-finite on the reference tree (or on a synthetic one,
 where the reference tree does not declare the property), and the snapshot is
-still built, with that field `None`.
+still built, with that field `None`. A unit count, which the reference tree
+does not declare, is republished on the reference capture that values one.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from dataclasses import replace
 
 import pytest
 
+from reference_payloads.captures import CAPTURES, capture_tree, snapshot_of, tree_of
 from reference_payloads.schema_one import parent_child_tree, replay
 from reference_payloads.synthetic_trees import PANEL_ID, lugs, panel, tree
 from span_panel_api import SpanEvseSnapshot, SpanPanelSnapshot
@@ -110,3 +112,28 @@ def test_a_non_finite_ceiling_refuses_every_write(value: str) -> None:
     adapter = _adapter(_EVSE, "config/max-charge-current", value)
 
     assert adapter.evse_charge_limit_payload(_charger_key(), 20) is None
+
+
+def _counted_owner() -> tuple[str, str, str]:
+    """The first capture, a connection valuing `connection/count`, and the battery it names."""
+    for stem in CAPTURES:
+        captured = capture_tree(stem)
+        for owner in captured.devices:
+            if captured.value(owner, "connection/count") is None:
+                continue
+            for reference in ("connection/feeds-device-id", "connection/fed-by-device-id"):
+                named = captured.value(owner, reference)
+                if named in captured.devices and captured.device_type(named) == "energy.ebus.device.bess":
+                    return stem, owner, named
+    raise AssertionError("no capture values a count on the connection naming a battery")
+
+
+@pytest.mark.parametrize("value", _NON_FINITE)
+def test_a_non_finite_unit_count_reads_none(value: str) -> None:
+    """The count is declared, so the battery still says so; only its value is unreadable."""
+    stem, owner, battery = _counted_owner()
+    retained = tree_of(stem)
+    retained[owner]["connection/count"] = value
+    (record,) = (record for record in snapshot_of(retained).batteries.values() if record.device_id == battery)
+
+    assert (record.unit_count, record.unit_count_declared) == (None, True)

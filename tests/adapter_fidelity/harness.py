@@ -60,7 +60,6 @@ from span_panel_api_schema_1.const import (
     HOMIE_VERSION,
     NODE_GRID,
     PROP_GRID_FORMING_ENTITY,
-    TYPE_BESS,
     TYPE_CIRCUIT,
     TYPE_LUGS,
     TYPE_MID,
@@ -362,8 +361,13 @@ def _replay(capture: _Capture) -> SchemaOneAdapter:
     return adapter
 
 
-_DEVICE_MAPS: Final = {"circuits": "circuit", "pv_inverters": "pv_inverter", "evse": "evse"}
-"""Snapshot fields that map a key to one device's snapshot, and the leaf family each device takes."""
+_DEVICE_MAPS: Final = {"circuits": "circuit", "pv_inverters": "pv_inverter", "evse": "evse", "batteries": "battery"}
+"""Snapshot fields that map a key to one device's snapshot, and the leaf family each device takes.
+
+`batteries` shares the `battery` family: a battery's record follows its wire
+values under the same transforms whether it is read from `batteries` or, as
+the lone battery, from `battery`.
+"""
 _DEVICE_FIELDS: Final = frozenset({"battery", "pv", "mid", "pcs"})
 _INDEXED = re.compile(r"^(?P<container>[a-z_]+)\[(?P<instance>[^\]]*)\]\.(?P<field>.+)$")
 _INSTANCE = re.compile(r"^[a-z_.]+\[([^\]]*)\]")
@@ -565,12 +569,12 @@ def _role(capture: _Capture, device: _Device) -> str:
 
 def _instances(capture: _Capture, adapter: SchemaOneAdapter) -> list[_Instance]:
     addressed = addressed_rows(devices_from_tree(capture.retained()))
-    # The snapshot holds one BESS and one MID, the first of each the adapter finds.
-    kept = {adapter.find_node_by_type(TYPE_BESS), adapter.find_node_by_type(TYPE_MID)}
+    # The snapshot holds every BESS and one MID, the first the adapter finds.
+    kept = adapter.find_node_by_type(TYPE_MID)
     found: list[_Instance] = []
     for device_id in capture.order:
         device = capture.devices[device_id]
-        extra = device.device_type in (TYPE_BESS, TYPE_MID) and device_id not in kept
+        extra = device.device_type == TYPE_MID and device_id != kept
         for node_property, declaration in device.declared.items():
             node_id, property_id = node_property.split("/", 1)
             found.append(

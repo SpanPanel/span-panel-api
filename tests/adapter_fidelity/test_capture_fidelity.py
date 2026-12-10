@@ -28,25 +28,14 @@ _PEER_TYPE: Final = (
     "the declared type of the device the record names, which the library reads from that device's own "
     "$description when it sorts the tree"
 )
-_NODE_RULE: Final = (
-    "an identity or topology property, which extension.build_extension_properties skips by node: "
-    "a label or a wiring fact, never a reading"
-)
 _SITE: Final = (
     "where the panel is installed: on the identity node, which is never a reading, and on "
     "const.SITE_PROPERTIES wherever else a device declares it"
 )
 
 
-def _not_carried_yet(field_name: str) -> str:
-    """A valued row no snapshot field carries yet; the change that adds the field maps the row and removes it here."""
-    return f"read once the snapshot carries this property, as {field_name}; until then the node rule drops it"
-
-
 DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
-    RowKey("circuit", "connection/count"): _NODE_RULE,
     RowKey("circuit", "connection/feeds-device-type"): _PEER_TYPE,
-    RowKey("lugs-upstream", "connection/count"): _not_carried_yet("the unit_count of the device the lugs name"),
     RowKey("panel", "info/address-lines"): _SITE,
     RowKey("panel", "info/latitude"): _SITE,
     RowKey("panel", "info/locality"): _SITE,

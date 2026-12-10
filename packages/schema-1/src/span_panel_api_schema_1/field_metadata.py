@@ -42,6 +42,7 @@ from span_panel_api_schema_1.const import (
     NODE_STATUS,
     NODE_SWITCH,
     PROP_ACTIVE_POWER,
+    PROP_COUNT,
     PROP_DATA_MODEL_VERSION,
     PROP_EXPORTED_ENERGY,
     PROP_FED_BY_DEVICE_TYPE,
@@ -503,6 +504,10 @@ _CONSUMED_WITHOUT_A_ROW: tuple[tuple[str, str, str], ...] = (
     # --- Circuit topology and PCS membership --------------------------------
     (TYPE_CIRCUIT, NODE_CONNECTION, "feeds-device-id"),
     (TYPE_CIRCUIT, NODE_CONNECTION, "feeds-role"),
+    # The units behind the device the connection names, read onto that
+    # device's record (`devices.unit_counts`): a qualifier of the device, not a
+    # reading of the circuit.
+    (TYPE_CIRCUIT, NODE_CONNECTION, PROP_COUNT),
     # Device references, resolved to the circuit ids of the snapshot.
     (TYPE_CIRCUIT, NODE_METER, "shared-with-device-ids"),
     (TYPE_CIRCUIT, NODE_SWITCH, "shared-with-device-ids"),
@@ -515,6 +520,8 @@ _CONSUMED_WITHOUT_A_ROW: tuple[tuple[str, str, str], ...] = (
     (TYPE_LUGS, NODE_CONNECTION, "fed-by-device-id"),
     (TYPE_LUGS, NODE_CONNECTION, "fed-by-device-status"),
     (TYPE_LUGS, NODE_INFO, "direction"),
+    # The units behind the device the lugs name, read as a circuit's is.
+    (TYPE_LUGS, NODE_CONNECTION, PROP_COUNT),
     # --- MID ------------------------------------------------------------------
     # The islanding authority. Every field it feeds is device-card identity or
     # a state string, so the whole device is here rather than in the map.
@@ -548,8 +555,8 @@ _CONSUMED_OFF_SNAPSHOT: dict[tuple[str, str, str], str] = {
         "assertion first, and the write target of set_dominant_power_source_target"
     ),
     (TYPE_LUGS, NODE_CONNECTION, "feeds-device-id"): (
-        "the downstream-lugs feedthrough branch of resolve_relative_position "
-        "(devices.py), which no producer currently reaches"
+        "the downstream-lugs feedthrough branch of resolve_relative_position, and "
+        "the lugs side of unit_counts (devices.py), which no producer currently reaches"
     ),
 }
 """Declarations this library reads by a route no snapshot field can show.

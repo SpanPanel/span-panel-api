@@ -43,6 +43,7 @@ from span_panel_api_schema_1.const import (
     PROP_NAME,
     PROP_PRIORITY,
     PROP_RELAY,
+    PROP_SERIAL_NUMBER,
     STATE_READY,
     TYPE_CIRCUIT,
 )
@@ -377,18 +378,22 @@ class SchemaOneAdapter:
         one is ambiguous; it is reported only while some inverter is still
         unplaced (no circuit feeds it and no lugs device names it as its
         source), which is the one case its value could still change a key.
+        A battery's declared serial is waited on for the same reason: it is the
+        battery's `batteries` key.
 
         The panel itself is reported while a declared BESS waits on the
         panel's declared firmware version, which decides the BESS meter's frame.
 
-        The feed and model waits are bounded by `FEED_GRACE_S`. A DER may be
-        published with no connection record pointing at it, and a declared
-        model may never be valued; then no value is coming. Both land in the
-        same burst as the circuits' names, so once every name and firmware
-        version has arrived, a feed or model still unvalued after the grace is
-        taken as absent and reported once per device at INFO, rather than the
-        transport warning after the full name timeout. An inverter whose feed
-        was taken as absent is keyed by its device id; a model fills device
+        The feed, model and serial waits are bounded by `FEED_GRACE_S`. A DER
+        may be published with no connection record pointing at it, and a
+        declared model or serial may never be valued; then no value is coming.
+        All land in the same burst as the circuits' names, so once every name
+        and firmware version has arrived, a feed, model or serial still unvalued
+        after the grace is taken as absent and reported once per device at
+        INFO, rather than the transport warning after the full name timeout.
+        An inverter whose feed
+        was taken as absent is keyed by its device id, and a battery whose
+        serial was, by its feeding circuit or device id; a model fills device
         metadata only, so one that lands later moves nothing. Each device's
         grace starts when it is first waited on alone and restarts whenever a
         name or firmware version is missing again, so a device that appears
@@ -401,14 +406,20 @@ class SchemaOneAdapter:
             if PROP_NAME in circuit.get_node_properties(NODE_INFO) and not circuit.get_property(NODE_INFO, PROP_NAME)
         ]
         missing.extend(self._firmware_version_pending(roles))
-        ders = (roles.bess, *roles.pvs, *roles.evse)
+        ders = (*roles.bess, *roles.pvs, *roles.evse)
         graced = {
             device.device_id: f"{NODE_INFO}/{PROP_MODEL}"
             for device in ders
-            if device is not None
-            and PROP_MODEL in device.get_node_properties(NODE_INFO)
-            and device.get_property(NODE_INFO, PROP_MODEL) is None
+            if PROP_MODEL in device.get_node_properties(NODE_INFO) and device.get_property(NODE_INFO, PROP_MODEL) is None
         }
+        # A battery's serial is its `batteries` key, so it is waited on as an
+        # inverter's feed is: a key that moved after the first snapshot would
+        # move what a consumer bound to it.
+        for battery in roles.bess:
+            if PROP_SERIAL_NUMBER in battery.get_node_properties(NODE_INFO) and (
+                battery.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
+            ):
+                graced.setdefault(battery.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
         graced.update(
             (circuit_id, f"{NODE_CONNECTION}/{PROP_FEEDS_DEVICE_ID}")
             for circuit_id in _unvalued_feeds_for_unplaced_pvs(roles)
@@ -452,7 +463,7 @@ class SchemaOneAdapter:
         promise one is never held for it.
         """
         root = self._controller.get_root(self._serial_number)
-        if roles.bess is None or root is None:
+        if not roles.bess or root is None:
             return []
         if PROP_FIRMWARE_VERSION not in root.get_node_properties(NODE_INFO):
             return []

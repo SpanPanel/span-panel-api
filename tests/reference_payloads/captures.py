@@ -18,6 +18,10 @@ Tests over the captures are properties: they iterate `CAPTURES`, select what to
 check by what each tree declares (the selectors below), and read the values they
 expect from the same `CaptureTree` they replay. No capture name, device id or
 value belongs in a test.
+
+`with_second_battery` and `with_second_reference` build, from a capture's tree,
+shapes no capture holds; `snapshot_of` replays the result. The tests that use
+them are kept apart from the capture properties, in files of their own.
 """
 
 from __future__ import annotations
@@ -100,6 +104,22 @@ class CaptureTree:
         value = self.value(device_id, topic)
         return None if value is None else float(value)
 
+    def in_tree_order(self) -> tuple[str, ...]:
+        """Every device the panel reaches, breadth-first by each description's declared `children`.
+
+        The order the adapter discovers the tree in, and so the order its roles
+        keep their devices in.
+        """
+        order: list[str] = []
+        queue = [self.root_id]
+        while queue:
+            device_id = queue.pop(0)
+            if device_id in order or device_id not in self.devices:
+                continue
+            order.append(device_id)
+            queue.extend(_declared_children(self.devices[device_id].description))
+        return tuple(order)
+
     def retained(self, *, drop_values_of: str | None = None) -> RetainedTopicTree:
         """The tree as a broker retains it, optionally withholding one device's values.
 
@@ -163,6 +183,115 @@ def capture_adapter(
 def capture_snapshot(stem: str, *, drop_values_of: str | None = None) -> SpanPanelSnapshot:
     """The snapshot the adapter builds from the replayed capture."""
     return capture_adapter(stem, drop_values_of=drop_values_of).build_snapshot()
+
+
+type MutableTree = dict[str, dict[str, str]]
+"""A retained tree a test may change: device id -> topic -> payload, as `CaptureTree.retained` gives it."""
+
+_SERIAL_NUMBER: Final = "info/serial-number"
+
+
+def tree_of(stem: str) -> MutableTree:
+    """A copy of one capture's retained tree for a test to change; the cached capture is untouched."""
+    return {device_id: dict(topics) for device_id, topics in capture_tree(stem).retained().items()}
+
+
+def snapshot_of(tree: MutableTree) -> SpanPanelSnapshot:
+    """The snapshot the adapter builds from a retained tree, its panel found by declared type."""
+    return replay(tree, _root_of(tree)).build_snapshot()
+
+
+def with_second_battery(tree: MutableTree, *, device_id: str, serial: str | None) -> MutableTree:
+    """The tree with the first battery copied under `device_id`: the "N distinguished devices" shape.
+
+    The copy publishes `serial` as its `info/serial-number`, or leaves the
+    declared serial unpublished when `serial` is None. No connection names it,
+    and it claims none of the first battery's children, so it is a second
+    battery with no feed and no MID of its own. Its parent declares it after
+    every child it already declared, so the first battery stays first in tree
+    order.
+    """
+    if device_id in tree:
+        raise ValueError(f"{device_id!r} is already in the tree")
+    first = next((source for source in tree if _type_of(tree, source) == _TYPE_BESS), None)
+    if first is None:
+        raise ValueError("the tree has no battery to copy")
+    description = _description_of(tree, first)
+    description["children"] = []
+    parent = description.get("parent")
+    if not isinstance(parent, str) or parent not in tree:
+        raise ValueError(f"battery {first!r} names no parent in the tree")
+    parent_description = _description_of(tree, parent)
+    parent_description["children"] = [*_children_of(parent_description), device_id]
+    copy = {topic: value for topic, value in tree[first].items() if topic != _SERIAL_NUMBER}
+    copy["$description"] = json.dumps(description)
+    if serial is not None:
+        copy[_SERIAL_NUMBER] = serial
+    changed = {source: dict(topics) for source, topics in tree.items()}
+    changed[parent]["$description"] = json.dumps(parent_description)
+    changed[device_id] = copy
+    return changed
+
+
+def with_second_reference(tree: MutableTree, *, battery_id: str) -> MutableTree:
+    """The tree with one more circuit naming `battery_id`: the "N connection points" shape.
+
+    The first circuit, in the tree's order, that declares `connection/feeds-device-id`
+    and publishes none now publishes `battery_id` there.
+    """
+    if battery_id not in tree:
+        raise ValueError(f"no device {battery_id!r} to reference")
+    circuit = next(
+        (
+            device_id
+            for device_id in tree
+            if _type_of(tree, device_id) == _TYPE_CIRCUIT
+            and _FEEDS_DEVICE_ID in _declared_of(tree, device_id)
+            and not tree[device_id].get(_FEEDS_DEVICE_ID)
+        ),
+        None,
+    )
+    if circuit is None:
+        raise ValueError("no circuit declares an unvalued connection/feeds-device-id")
+    changed = {device_id: dict(topics) for device_id, topics in tree.items()}
+    changed[circuit][_FEEDS_DEVICE_ID] = battery_id
+    return changed
+
+
+def _description_of(tree: MutableTree, device_id: str) -> dict[str, object]:
+    return _json_object(json.loads(tree[device_id]["$description"]), f"{device_id}: description")
+
+
+def _type_of(tree: MutableTree, device_id: str) -> object:
+    return _description_of(tree, device_id).get("type")
+
+
+def _declared_of(tree: MutableTree, device_id: str) -> frozenset[str]:
+    nodes = _json_object(_description_of(tree, device_id).get("nodes", {}), f"{device_id}: nodes")
+    return frozenset(
+        f"{node_id}/{property_id}"
+        for node_id, node in nodes.items()
+        for property_id in _json_object(_json_object(node, f"{device_id}: {node_id}").get("properties", {}), node_id)
+    )
+
+
+def _root_of(tree: MutableTree) -> str:
+    roots = [device_id for device_id in tree if _type_of(tree, device_id) == _TYPE_PANEL]
+    if len(roots) != 1:
+        raise ValueError(f"the tree holds {len(roots)} panels, not one")
+    return roots[0]
+
+
+def _declared_children(description: str) -> tuple[str, ...]:
+    """The device ids a `$description`, as published, declares as its children, in declared order."""
+    return _children_of(_json_object(json.loads(description), "description"))
+
+
+def _children_of(description: Mapping[str, object]) -> tuple[str, ...]:
+    children = description.get("children")
+    if not isinstance(children, list):
+        return ()
+    return tuple(child for child in children if isinstance(child, str))
 
 
 def hosted_circuits(tree: CaptureTree) -> tuple[str, ...]:

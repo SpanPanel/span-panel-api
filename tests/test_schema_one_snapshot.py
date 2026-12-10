@@ -39,7 +39,7 @@ def test_roles_are_sorted_by_declared_type_not_device_id() -> None:
     assert len(roles.circuits) == 6
     assert len(roles.lugs) == 2
     assert len(roles.evse) == 2
-    assert roles.bess is not None and roles.bess.device_id == "bess"
+    assert [device.device_id for device in roles.bess] == ["bess"]
     assert [device.device_id for device in roles.pvs] == ["pv"]
     assert roles.mid is not None and roles.mid.device_id == "bess-mid"
 

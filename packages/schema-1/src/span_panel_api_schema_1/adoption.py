@@ -94,9 +94,10 @@ def build_adopted_devices(children: list[DiscoveredDevice]) -> tuple[AdoptedDevi
     adopted on a later snapshot once its description arrives.
 
     Extra instances of a modelled type are deliberately *not* adopted. A second
-    BESS is a multiplicity limitation of the snapshot model, not an unmodelled
-    device, and adopting it would stand a machine-named device card beside a
-    curated one describing the same class of hardware.
+    BESS is modelled, in `SpanPanelSnapshot.batteries`. A second MID is a
+    multiplicity limitation of the snapshot model, not an unmodelled device,
+    and adopting it would stand a machine-named device card beside a curated one
+    describing the same class of hardware.
     """
     adopted: list[AdoptedDevice] = []
     for device in children:

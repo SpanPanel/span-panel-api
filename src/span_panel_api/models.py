@@ -269,6 +269,29 @@ class SpanPVSnapshot:
     inverters together.
     """
 
+    unit_count: int | None = None
+    """How many physical units stand behind this inverter, from the `connection/count` of the connection naming it.
+
+    Read where exactly one circuit or lugs device names the inverter, through
+    its `connection/feeds-device-id` or `connection/fed-by-device-id`. `None`
+    where that connection declares no count or has not published it, where no
+    connection or more than one names the inverter (the specification sums flow
+    across connection points, never counts), on a `pv` that describes several
+    inverters together, and on the flat schema. Never derived from how many
+    inverters the panel publishes, and never defaulted to 1.
+    """
+
+    unit_count_declared: bool | None = None
+    """Whether the one connection naming this inverter declares `connection/count`.
+
+    `True` where it declares one, valued or not, and `False` where it declares
+    none, or where more than one connection names the inverter, so that no
+    count can be read. `None` where no connection names the inverter, on a `pv`
+    that describes several inverters together, and on the flat schema. Read
+    from the declaration, not from a value: a count declared and never
+    published is `True` here with `unit_count` `None`.
+    """
+
 
 @dataclass(frozen=True, slots=True)
 class SpanMidSnapshot:
@@ -650,6 +673,49 @@ class SpanBatterySnapshot:
     # None where no circuit feeds the battery, as when it sits ahead of the
     # upstream lugs, and on the flat schema.
     feed_circuit_id: str | None = None
+
+    device_id: str | None = None
+    """The battery's id on the wire, the v1.0 device id. v1.0 only.
+
+    For addressing and diagnostics, never for identity: see `node_id`. `None`
+    on the absent record, on a `battery` that describes several batteries
+    together, and on the flat schema.
+    """
+
+    node_id: str | None = None
+    """This battery's key in `SpanPanelSnapshot.batteries`. v1.0 only.
+
+    Named after `SpanPVSnapshot.node_id`, which plays the same role for
+    inverters. It is the battery's `info/serial-number`, stripped, where it
+    publishes a non-empty one; else the id of the circuit that feeds it; else
+    its device id. A serial comes first because it survives both a change of
+    device id and a battery fed through the lugs, where no circuit feeds it.
+    Keys are given in device-id order, and a battery whose key another battery
+    already holds, as when two publish one serial, is keyed by its device id
+    instead. `None` on the absent record, on a `battery` that describes several
+    batteries together, and on the flat schema.
+    """
+
+    unit_count: int | None = None
+    """How many physical units stand behind this battery, from the `connection/count` of the connection naming it.
+
+    Read as `SpanPVSnapshot.unit_count` is: where exactly one circuit or lugs
+    device names the battery, its count. `None` where that connection declares
+    no count or has not published it, where no connection or more than one
+    names the battery, on the absent record, on a `battery` that describes
+    several batteries together, and on the flat schema. Never derived from how
+    many batteries the panel publishes, and never defaulted to 1.
+    """
+
+    unit_count_declared: bool | None = None
+    """Whether the one connection naming this battery declares `connection/count`.
+
+    Read as `SpanPVSnapshot.unit_count_declared` is: `True` where it declares
+    one, valued or not; `False` where it declares none or more than one
+    connection names the battery; `None` where no connection names it, on the
+    absent record, on a `battery` that describes several batteries together,
+    and on the flat schema.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -1083,9 +1149,10 @@ class AdoptedDevice:
     better than the silence that ships today.
 
     Extra instances of a *modelled* type are deliberately not adopted. A second
-    BESS is a multiplicity limitation, not an unmodelled device, and adopting it
-    would put a machine-named device card beside a curated one describing the
-    same class of hardware.
+    BESS is modelled, in `SpanPanelSnapshot.batteries`; a second MID is a
+    multiplicity limitation, not an unmodelled device, and adopting it would put
+    a machine-named device card beside a curated one describing the same class
+    of hardware.
     """
 
     device_id: str
@@ -1200,7 +1267,8 @@ class ExtensionSubject:
 
     `pv` is a singleton while the panel publishes one inverter. With more than
     one, each inverter's subject carries its `SpanPVSnapshot.node_id`, the key
-    `snapshot.pv_inverters` uses.
+    `snapshot.pv_inverters` uses. `battery` follows the same rule with
+    `SpanBatterySnapshot.node_id`, the key `snapshot.batteries` uses.
     """
 
 
@@ -1488,6 +1556,17 @@ class SpanPanelSnapshot:
     # Collections
     circuits: dict[str, SpanCircuitSnapshot] = field(default_factory=dict)
     battery: SpanBatterySnapshot = field(default_factory=SpanBatterySnapshot)
+    """The lone battery, or the batteries together; on v1.0, the absent record when the panel declares none.
+
+    With one battery it is that battery, identical to its `batteries` entry. With several it describes them together and
+    identifies none of them, following `pv`: vendor and model where every battery shares one, the sum of their nameplate
+    capacities where every battery publishes one, and their link down if any is reported down, up if every one is reported
+    up, unknown otherwise. Its stored energy is their sum where every battery publishes one, and its state of charge is that
+    sum over the summed nameplate capacity where every battery publishes both and the capacity is above zero; otherwise
+    each is `None`. It never carries a battery's device id, key, serial, part number, firmware, power, communication state,
+    feeding circuit or unit count. With none, v1.0 gives the record marked absent (`present=False`). A consumer that needs
+    one battery reads `batteries`.
+    """
     pv: SpanPVSnapshot = field(default_factory=SpanPVSnapshot)
     """The lone PV inverter, or the inverters together; the empty snapshot when none is commissioned.
 
@@ -1508,6 +1587,26 @@ class SpanPanelSnapshot:
     Empty when no inverter is commissioned, and from an adapter that predates
     the field; a consumer falls back to `pv` in that case. A defaulted snapshot
     field for the reason `adopted_devices` gives.
+    """
+    batteries: dict[str, SpanBatterySnapshot] = field(default_factory=dict)
+    """Every battery the panel declares, keyed by `SpanBatterySnapshot.node_id`, in tree order.
+
+    The key is the battery's serial where it publishes one, else the id of the
+    circuit that feeds it, else its device id; `SpanBatterySnapshot.node_id`
+    gives the whole rule.
+
+    Empty when the panel declares no battery, on the flat schema, which has no
+    battery device to declare, and from an adapter that predates the field; a
+    consumer falls back to `battery` in that case. A defaulted snapshot field
+    for the reason `adopted_devices` gives.
+    """
+    legacy_battery_key: str | None = None
+    """The `batteries` key of the first battery in tree order, the one `battery` described before `batteries` existed.
+
+    The battery a consumer that showed one battery was showing, so that consumer
+    can stay bound to it when the panel publishes more. `None` where the panel
+    declares no battery, on the flat schema, and from an adapter that predates
+    the field.
     """
     evse: dict[str, SpanEvseSnapshot] = field(default_factory=dict)  # keyed by serial (see SpanEvseSnapshot.node_id)
     mid: SpanMidSnapshot | None = None

@@ -74,6 +74,9 @@ them anywhere else. They stay discovery rows, which carry no values.
 PROP_FED_BY_DEVICE_ID = "fed-by-device-id"
 PROP_FED_BY_DEVICE_STATUS = "fed-by-device-status"
 PROP_FED_BY_DEVICE_TYPE = "fed-by-device-type"
+# How many physical units stand behind the device a connection names, on a
+# circuit's or lugs device's `connection` node.
+PROP_COUNT = "count"
 NODE_DOOR = "door"
 NODE_GRID = "grid"
 NODE_INFO = "info"

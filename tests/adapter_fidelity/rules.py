@@ -109,6 +109,12 @@ def _listed_items(raw: str, value: object) -> bool:
     return value == (items or None)
 
 
+def _battery_key(raw: str, value: object) -> bool:
+    """The serial, stripped, where it is not blank; otherwise a fallback key, never None."""
+    serial = raw.strip()
+    return value == serial if serial else value is not None
+
+
 def _wire_boolean(raw: str, value: object) -> bool:
     """True for `true`, False for `false`, and None for any other value."""
     return value is {"true": True, "false": False}.get(raw.strip().lower())
@@ -345,8 +351,21 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         "connection/feeds-device-id",
         ANY_LEAF,
         _DERIVED,
-        "snapshot.build_snapshot and devices.feed_circuit_ids: the circuit's label, and the fed DER's feeding circuit, key and position",
+        "snapshot.build_snapshot, devices.feed_circuit_ids and devices.unit_counts: the circuit's label, "
+        "and the fed DER's feeding circuit, key, position and unit count",
     )
+    add(
+        "circuit",
+        "connection/fed-by-device-id",
+        ANY_LEAF,
+        _DERIVED,
+        "devices.connection_status_for and devices.unit_counts: a device the circuit names takes "
+        "the circuit's link status and unit count, or no count where another connection names it too",
+    )
+    unit_count = "devices.unit_counts: the count of the one connection naming the device"
+    for owner in ("circuit", "lugs-upstream", "lugs-downstream"):
+        for der in ("battery", "pv", "pv_inverter"):
+            add(owner, "connection/count", f"{der}.unit_count", _INT, unit_count)
     for der in ("battery", "evse", "pv", "pv_inverter"):
         add(
             "circuit",
@@ -415,7 +434,8 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "connection/fed-by-device-id",
             ANY_LEAF,
             _DERIVED,
-            "panel.PanelFields (lugs_at_service_entrance), devices.connection_status_for and devices.resolve_relative_position",
+            "panel.PanelFields (lugs_at_service_entrance), devices.connection_status_for, "
+            "devices.resolve_relative_position and devices.unit_counts",
         )
         add(
             role,
@@ -430,7 +450,8 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "connection/feeds-device-id",
             ANY_LEAF,
             _DERIVED,
-            "devices.resolve_relative_position: a DER fed through the feedthrough is in the panel",
+            "devices.resolve_relative_position and devices.unit_counts: a DER fed through the feedthrough "
+            "is in the panel, and takes the lugs' unit count",
         )
     add(
         "lugs-upstream",
@@ -471,6 +492,16 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
     add("bess", "info/model", "battery.model", _LITERAL, battery)
     add("bess", "info/part-number", "battery.part_number", _LITERAL, battery)
     add("bess", "info/serial-number", "battery.serial_number", _LITERAL, battery)
+    battery_key = "devices.battery_keys: the serial, stripped, where it is not blank"
+    add("bess", "info/serial-number", "battery.node_id", _DERIVED, battery_key, _battery_key)
+    add(
+        "bess",
+        "info/serial-number",
+        "panel.legacy_battery_key",
+        _DERIVED,
+        f"snapshot.build_snapshot names the first battery's key; {battery_key}",
+        _battery_key,
+    )
     add("bess", "info/firmware-version", "battery.software_version", _LITERAL, battery)
     add("bess", "info/nameplate-capacity", "battery.nameplate_capacity_kwh", _IDENTITY, battery)
     add("bess", "status/communication-state", "battery.communication_state", _LITERAL, battery)
@@ -583,6 +614,7 @@ _DERIVATIONS: Final = (
         "panel.publishes_shared_meters",
         "snapshot.build_snapshot: whether any circuit's description declares meter/shared-with-device-ids, not a value",
     ),
+    Derivation("battery.device_id", "devices.build_battery: the battery's device id"),
     Derivation("pv.device_id", "devices.build_pv: the inverter's device id"),
     Derivation("pv.node_id", "devices.pv_inverter_key: the feeding circuit's id, else the inverter's device id"),
     Derivation("pv_inverter.device_id", "devices.build_pv: the inverter's device id"),
@@ -597,7 +629,7 @@ _DROPS: Final = {
         "extension.build_extension_properties skips the info and connection nodes "
         "(ADOPTION_IDENTITY_NODE and ADOPTION_TOPOLOGY_NODE in span_panel_api.models): identity and topology are never readings"
     ),
-    DropReason.EXTRA_INSTANCE: "snapshot.TreeRoles keeps the first BESS and the first MID; the snapshot holds one of each",
+    DropReason.EXTRA_INSTANCE: "snapshot.TreeRoles keeps the first MID; the snapshot holds one, and every BESS",
 }
 
 _DEFERRED: Final = {

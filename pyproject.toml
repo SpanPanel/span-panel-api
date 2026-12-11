@@ -1,6 +1,6 @@
 [project]
 name = "span-panel-api"
-version = "3.9.1"
+version = "3.10.0"
 description = "A client library for SPAN Panel API"
 authors = [
     {name = "SpanPanel"}
@@ -74,7 +74,10 @@ schema-0 = ["span-panel-api-schema-0>=1.3.0"]
 # Raised to 1.5.0 for 3.9.0: a 1.4.x adapter is still accepted, but it leaves
 # `breaker_rating_declared` and `publishes_shared_meters` unknown, and 1.5.0 is
 # the adapter that fills them.
-schema-1 = ["span-panel-api-schema-1>=1.5.0"]
+# Raised to 1.6.0 for 3.10.0: a 1.5.x adapter is still accepted, but it leaves
+# every field this bootstrap adds at its default, `batteries` empty and the
+# structure fingerprint `None`, and 1.6.0 is the adapter that fills them.
+schema-1 = ["span-panel-api-schema-1>=1.6.0"]
 
 [project.urls]
 Homepage = "https://github.com/SpanPanel/span-panel-api"

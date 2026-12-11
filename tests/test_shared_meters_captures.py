@@ -50,14 +50,21 @@ def test_the_captures_hold_shared_meters() -> None:
     assert any(shared_meter_groups(capture_snapshot(stem).circuits) for stem in CAPTURES)
 
 
+def _declares_shared_meters(tree: CaptureTree) -> bool:
+    return any(tree.declares(circuit_id, _SHARED_WITH[0]) for circuit_id in tree.circuits())
+
+
 @pytest.mark.parametrize("stem", CAPTURES)
 def test_shared_meters_are_published_exactly_where_a_circuit_declares_the_list(stem: str) -> None:
-    """Every one of these models declares the list, on standard breakers too, whether or not any group exists."""
-    tree = capture_tree(stem)
-    declared = any(tree.declares(circuit_id, _SHARED_WITH[0]) for circuit_id in tree.circuits())
+    """Published where any circuit declares the list, on standard breakers too, whether or not any group exists."""
+    declared = _declares_shared_meters(capture_tree(stem))
 
-    assert declared
     assert capture_snapshot(stem).publishes_shared_meters is declared
+
+
+def test_the_captures_hold_a_panel_that_declares_the_list_and_one_that_does_not() -> None:
+    """Both answers of the signal, so neither side of the property above is vacuous."""
+    assert {_declares_shared_meters(capture_tree(stem)) for stem in CAPTURES} == {True, False}
 
 
 @pytest.mark.parametrize("stem", CAPTURES)

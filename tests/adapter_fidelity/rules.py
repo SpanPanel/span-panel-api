@@ -5,7 +5,7 @@ Every citation names a symbol in ``span_panel_api_schema_1`` (or in
 the edit that moves the code.
 
 The transform table covers every row of the library's own `_PROPERTY_FIELD_MAP`
-and the three lugs tables, which `test_every_mapped_field_has_a_documented_transform`
+and the four lugs tables, which `test_every_mapped_field_has_a_documented_transform`
 holds it to: a field the library starts mapping cannot reach a snapshot without a
 transform documented here. The derivations are only the ones these captures
 need, which `test_every_derivation_is_needed` holds them to: a justification no
@@ -17,8 +17,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
-from span_panel_api.models import FEEDS_ROLES, PROTECTION_FUNCTIONS
-from span_panel_api_schema_1.const import PANEL_POSITIONS_BY_MODEL
+from span_panel_api.models import CONNECTION_POINTS, FEEDS_ROLES, PROTECTION_FUNCTIONS
+from span_panel_api_schema_1.const import DEVICE_TYPE_PREFIX, PANEL_POSITIONS_BY_MODEL
 
 from .harness import ANY_LEAF, OUTSIDE_PANEL_ROLE, CellRules, Derivation, DropReason, RowKey, Transform, TransformKind
 
@@ -89,9 +89,35 @@ def _feeds_role(raw: str, value: object) -> bool:
     return value == (raw if raw in FEEDS_ROLES else None)
 
 
+def _short_class(raw: str, value: object) -> bool:
+    """The type without the eBus device class prefix, as published otherwise; None where nothing remains."""
+    return value == (raw.removeprefix(DEVICE_TYPE_PREFIX) or None)
+
+
 def _protection_functions(raw: str, value: object) -> bool:
     listed = [part.strip() for part in raw.split(",")]
     return value == tuple(part for part in listed if part in PROTECTION_FUNCTIONS)
+
+
+def _connection_point(raw: str, value: object) -> bool:
+    return value == (raw if raw in CONNECTION_POINTS else None)
+
+
+def _listed_items(raw: str, value: object) -> bool:
+    """The items of a comma-separated list, stripped, in order, without empty ones; None where none remain."""
+    items = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return value == (items or None)
+
+
+def _battery_key(raw: str, value: object) -> bool:
+    """The serial, stripped, where it is not blank; otherwise a fallback key, never None."""
+    serial = raw.strip()
+    return value == serial if serial else value is not None
+
+
+def _wire_boolean(raw: str, value: object) -> bool:
+    """True for `true`, False for `false`, and None for any other value."""
+    return value is {"true": True, "false": False}.get(raw.strip().lower())
 
 
 def _transforms() -> dict[RowKey, dict[str, Transform]]:
@@ -110,6 +136,7 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
     # --- panel -------------------------------------------------------------
     panel_fields = "panel.PanelFields"
     add("panel", "info/firmware-version", "panel.firmware_version", _LITERAL, panel_fields)
+    add("panel", "info/data-model-version", "panel.data_model_version", _LITERAL, panel_fields)
     add(
         "panel",
         "info/firmware-version",
@@ -229,6 +256,7 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
     add("circuit", "meter/current", "circuit.current_a", _IDENTITY, circuit)
     add("circuit", "breaker/rating", "circuit.breaker_rating_a", _IDENTITY, circuit)
     add("circuit", "breaker/poles", "circuit.is_240v", _DERIVED, f"{circuit}: two poles or more", _two_poles_or_more)
+    add("circuit", "breaker/poles", "circuit.poles", _INT, circuit)
     add("circuit", "info/name", "circuit.name", _LITERAL, circuit)
     add("circuit", "info/spaces", "circuit.tabs", _DERIVED, "circuits._tabs parses the list of spaces", _listed_spaces)
     for position in ("first_position", "last_position"):
@@ -240,6 +268,23 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "panel.panel_positions: the occupied spaces decide the range where the table lacks the model",
         )
     add("circuit", "info/nominal-voltage", "circuit.nominal_voltage_v", _IDENTITY, circuit)
+    for label in ("tags", "locations"):
+        add(
+            "circuit",
+            f"info/{label}",
+            f"circuit.{label}",
+            _DERIVED,
+            "circuits._comma_list: the stripped, non-empty items in published order, else None",
+            _listed_items,
+        )
+    add(
+        "circuit",
+        "info/dedicated",
+        "circuit.dedicated",
+        _DERIVED,
+        "circuits._optional_flag: true or false as published, else None",
+        _wire_boolean,
+    )
     add(
         "circuit",
         "breaker/protection-functions",
@@ -253,9 +298,18 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         "connection/feeds-role",
         "circuit.feeds_role",
         _DERIVED,
-        "circuits._feeds_role: a member of FEEDS_ROLES as published, else None",
+        "panel.feeds_role: a member of FEEDS_ROLES as published, else None",
         _feeds_role,
     )
+    for role in ("circuit", OUTSIDE_PANEL_ROLE):
+        add(
+            role,
+            "connection/connection-point",
+            "circuit.connection_point",
+            _DERIVED,
+            "circuits._connection_point: a member of CONNECTION_POINTS as published, else None",
+            _connection_point,
+        )
     for node, shared in (("meter", "circuit.meter_shared_with"), ("switch", "circuit.relay_shared_with")):
         add(
             "circuit",
@@ -297,8 +351,13 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         "connection/feeds-device-id",
         ANY_LEAF,
         _DERIVED,
-        "snapshot.build_snapshot and devices.feed_circuit_ids: the circuit's label, and the fed DER's feeding circuit, key and position",
+        "snapshot.build_snapshot, devices.feed_circuit_ids and devices.unit_counts: the circuit's label, "
+        "and the fed DER's feeding circuit, key, position and unit count",
     )
+    unit_count = "devices.unit_counts: the count of the one connection naming the device"
+    for owner in ("circuit", "lugs-upstream", "lugs-downstream"):
+        for der in ("battery", "pv", "pv_inverter"):
+            add(owner, "connection/count", f"{der}.unit_count", _INT, unit_count)
     for der in ("battery", "evse", "pv", "pv_inverter"):
         add(
             "circuit",
@@ -367,7 +426,8 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
             "connection/fed-by-device-id",
             ANY_LEAF,
             _DERIVED,
-            "panel.PanelFields (lugs_at_service_entrance), devices.connection_status_for and devices.resolve_relative_position",
+            "panel.PanelFields (lugs_at_service_entrance), devices.connection_status_for, "
+            "devices.resolve_relative_position and devices.unit_counts",
         )
         add(
             role,
@@ -391,6 +451,29 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
         _INT,
         "panel.PanelFields: the upstream lugs' protection rating",
     )
+    add(
+        "lugs-upstream",
+        "connection/service-rating",
+        "panel.service_rating_a",
+        _INT,
+        "panel.PanelFields: the utility service rating at the upstream lugs",
+    )
+    add(
+        "lugs-upstream",
+        "connection/fed-by-device-type",
+        "panel.lugs_fed_by_device_type",
+        _DERIVED,
+        "panel.PanelFields: the published type without the eBus device class prefix, else None",
+        _short_class,
+    )
+    add(
+        "lugs-downstream",
+        "connection/feeds-role",
+        "panel.feedthrough_feeds_role",
+        _DERIVED,
+        "panel.feeds_role via panel.PanelFields: a member of FEEDS_ROLES as published, else None",
+        _feeds_role,
+    )
 
     # --- BESS --------------------------------------------------------------
     battery = "devices.build_battery"
@@ -400,6 +483,16 @@ def _transforms() -> dict[RowKey, dict[str, Transform]]:
     add("bess", "info/model", "battery.model", _LITERAL, battery)
     add("bess", "info/part-number", "battery.part_number", _LITERAL, battery)
     add("bess", "info/serial-number", "battery.serial_number", _LITERAL, battery)
+    battery_key = "devices.battery_keys: the serial, stripped, where it is not blank"
+    add("bess", "info/serial-number", "battery.node_id", _DERIVED, battery_key, _battery_key)
+    add(
+        "bess",
+        "info/serial-number",
+        "panel.legacy_battery_key",
+        _DERIVED,
+        f"snapshot.build_snapshot names the first battery's key; {battery_key}",
+        _battery_key,
+    )
     add("bess", "info/firmware-version", "battery.software_version", _LITERAL, battery)
     add("bess", "info/nameplate-capacity", "battery.nameplate_capacity_kwh", _IDENTITY, battery)
     add("bess", "status/communication-state", "battery.communication_state", _LITERAL, battery)
@@ -512,6 +605,11 @@ _DERIVATIONS: Final = (
         "panel.publishes_shared_meters",
         "snapshot.build_snapshot: whether any circuit's description declares meter/shared-with-device-ids, not a value",
     ),
+    Derivation(
+        "panel.structure_fingerprint",
+        "fingerprint.structure_fingerprint: a digest of every device's description, not of any value",
+    ),
+    Derivation("battery.device_id", "devices.build_battery: the battery's device id"),
     Derivation("pv.device_id", "devices.build_pv: the inverter's device id"),
     Derivation("pv.node_id", "devices.pv_inverter_key: the feeding circuit's id, else the inverter's device id"),
     Derivation("pv_inverter.device_id", "devices.build_pv: the inverter's device id"),
@@ -526,7 +624,7 @@ _DROPS: Final = {
         "extension.build_extension_properties skips the info and connection nodes "
         "(ADOPTION_IDENTITY_NODE and ADOPTION_TOPOLOGY_NODE in span_panel_api.models): identity and topology are never readings"
     ),
-    DropReason.EXTRA_INSTANCE: "snapshot.TreeRoles keeps the first BESS and the first MID; the snapshot holds one of each",
+    DropReason.EXTRA_INSTANCE: "snapshot.TreeRoles keeps the first MID; the snapshot holds one, and every BESS",
 }
 
 _DEFERRED: Final = {

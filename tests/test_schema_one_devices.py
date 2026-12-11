@@ -10,7 +10,7 @@ import pytest
 from ebus_sdk.homie import DiscoveredDevice
 
 from reference_payloads.schema_one import device_from_topics, parent_child_tree
-from span_panel_api.models import SpanPanelSnapshot
+from span_panel_api.models import SpanBatterySnapshot, SpanPanelSnapshot
 from span_panel_api_schema_1.devices import (
     build_mid,
     build_battery,
@@ -20,6 +20,7 @@ from span_panel_api_schema_1.devices import (
     feed_circuit_ids,
 )
 from span_panel_api_schema_1.firmware import release_build
+from span_panel_api_schema_1.snapshot import _battery_for
 
 _TREE = parent_child_tree()
 
@@ -33,6 +34,24 @@ def _device(device_id: str) -> DiscoveredDevice:
 
 def _circuits() -> list[DiscoveredDevice]:
     return [_device(SOLAR_CIRCUIT), _device("0ab966b95f92a6a51ec548485aa85f54")]
+
+
+def _battery(
+    bess: DiscoveredDevice,
+    owners: list[DiscoveredDevice],
+    *,
+    firmware_version: str | None = None,
+    power_flow_battery: float | None = None,
+) -> SpanBatterySnapshot:
+    """One battery's record, keyed by its device id and named by no counted connection."""
+    return build_battery(
+        bess,
+        owners,
+        key=bess.device_id,
+        counts={},
+        firmware_version=firmware_version,
+        power_flow_battery=power_flow_battery,
+    )
 
 
 BESS_POWER_TOPIC = "meter/active-power"
@@ -147,7 +166,7 @@ def test_connection_status_is_reported_by_the_owner_not_the_device() -> None:
 
 
 def test_battery_state_of_charge_and_energy() -> None:
-    battery = build_battery(_device("bess"), [])
+    battery = _battery(_device("bess"), [])
 
     # Historically misnamed and kept that way: soe_percentage holds the
     # percentage, soe_kwh the energy.
@@ -175,7 +194,7 @@ def test_battery_identity_is_read_straight_through_without_a_swap() -> None:
     bess = _device("bess")
     bess.update_property("info", "part-number", "1232100-00-E")
 
-    battery = build_battery(bess, [])
+    battery = _battery(bess, [])
 
     assert battery.model == "Example BESS"  # designation, from info/model
     assert battery.part_number == "1232100-00-E"  # SKU, from info/part-number
@@ -188,27 +207,24 @@ def test_battery_connected_comes_from_the_owner_not_the_bess() -> None:
     bess = _device("bess")
     assert bess.get_property("status", "communication-state") == "OK"
 
-    assert build_battery(bess, [_device("lugs-upstream")]).connected is True
+    assert _battery(bess, [_device("lugs-upstream")]).connected is True
 
 
 def test_battery_connected_is_none_when_nothing_claims_it() -> None:
     """ "Nobody has said" is not the same as "not OK" — the latter would report a
     healthy battery as disconnected while the owner is still announcing."""
-    assert build_battery(_device("bess"), []).connected is None
+    assert _battery(_device("bess"), []).connected is None
 
 
 def test_a_degraded_link_is_not_connected() -> None:
     upstream = _device("lugs-upstream")
     upstream.update_property("connection", "fed-by-device-status", "DEGRADED")
 
-    assert build_battery(_device("bess"), [upstream]).connected is False
+    assert _battery(_device("bess"), [upstream]).connected is False
 
 
 def test_no_bess_yields_the_empty_battery_snapshot() -> None:
-    battery = build_battery(None, [])
-
-    assert battery.soe_percentage is None
-    assert battery.connected is None
+    assert _battery_for([]) == SpanBatterySnapshot(present=False)
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +301,7 @@ def test_battery_power_is_the_negation_of_the_wire() -> None:
     """
     old_frame = _in_the_old_frame(float(_published("bess", BESS_POWER_TOPIC)))
 
-    battery = build_battery(_bess_with({BESS_POWER_TOPIC: str(old_frame)}), [], firmware_version=R202633)
+    battery = _battery(_bess_with({BESS_POWER_TOPIC: str(old_frame)}), [], firmware_version=R202633)
 
     assert battery.power_w == -old_frame
     assert battery.power_w is not None and battery.power_w < 0
@@ -296,7 +312,7 @@ def test_battery_power_follows_a_republished_value() -> None:
     charging = _in_the_old_frame(float(_published("bess", BESS_POWER_TOPIC)))
     discharging = -charging / 2
 
-    battery = build_battery(_bess_with({BESS_POWER_TOPIC: str(discharging)}), [], firmware_version=R202633)
+    battery = _battery(_bess_with({BESS_POWER_TOPIC: str(discharging)}), [], firmware_version=R202633)
 
     # Charging became discharging, so the snapshot's sign flips with it.
     assert battery.power_w == -discharging
@@ -310,7 +326,7 @@ def test_a_battery_at_rest_reports_zero_and_not_negative_zero() -> None:
     without it produces a reading that looks broken exactly when nothing is
     happening.
     """
-    battery = build_battery(_bess_with({BESS_POWER_TOPIC: "0.0"}), [])
+    battery = _battery(_bess_with({BESS_POWER_TOPIC: "0.0"}), [])
 
     assert battery.power_w == 0.0
     assert str(battery.power_w) == "0.0"
@@ -318,11 +334,11 @@ def test_a_battery_at_rest_reports_zero_and_not_negative_zero() -> None:
 
 def test_an_unpublished_battery_power_is_none_rather_than_zero() -> None:
     """Zero is a reading — "the battery is idle" — and absence is not one."""
-    assert build_battery(_bess_with({BESS_POWER_TOPIC: None}), []).power_w is None
+    assert _battery(_bess_with({BESS_POWER_TOPIC: None}), []).power_w is None
 
 
 def test_a_bess_with_no_meter_node_has_no_power() -> None:
-    assert build_battery(_bess_without_node("meter"), []).power_w is None
+    assert _battery(_bess_without_node("meter"), []).power_w is None
 
 
 def test_the_bess_meter_and_the_enclosure_flow_disagree_about_direction() -> None:
@@ -359,7 +375,7 @@ def test_the_bess_meter_and_the_enclosure_flow_disagree_about_direction() -> Non
 
 def _battery_power(raw: str, *, firmware_version: str | None, power_flow_battery: float | None = None) -> float | None:
     bess = _bess_with({BESS_POWER_TOPIC: raw})
-    return build_battery(bess, [], firmware_version=firmware_version, power_flow_battery=power_flow_battery).power_w
+    return _battery(bess, [], firmware_version=firmware_version, power_flow_battery=power_flow_battery).power_w
 
 
 @pytest.mark.parametrize("firmware_version", [R202633, "spanos2/r202627/01", "spanos2/r202633/39"])
@@ -499,7 +515,7 @@ def test_communication_state_is_the_published_enum() -> None:
     other question."""
     published = _published("bess", BESS_COMMS_TOPIC)
 
-    assert build_battery(_device("bess"), []).communication_state == published
+    assert _battery(_device("bess"), []).communication_state == published
 
 
 def test_communication_state_follows_a_republished_value() -> None:
@@ -508,16 +524,16 @@ def test_communication_state_follows_a_republished_value() -> None:
     options = declared[BESS_COMMS_TOPIC.split("/", 1)[1]]["format"].split(",")
     other = next(option for option in options if option != published)
 
-    assert build_battery(_bess_with({BESS_COMMS_TOPIC: other}), []).communication_state == other
+    assert _battery(_bess_with({BESS_COMMS_TOPIC: other}), []).communication_state == other
 
 
 def test_an_unpublished_communication_state_is_none() -> None:
     """`""` would read as a device reporting an empty answer; it reported nothing."""
-    assert build_battery(_bess_with({BESS_COMMS_TOPIC: None}), []).communication_state is None
+    assert _battery(_bess_with({BESS_COMMS_TOPIC: None}), []).communication_state is None
 
 
 def test_a_bess_with_no_status_node_has_no_communication_state() -> None:
-    assert build_battery(_bess_without_node("status"), []).communication_state is None
+    assert _battery(_bess_without_node("status"), []).communication_state is None
 
 
 def test_communication_state_and_connected_are_independent() -> None:
@@ -528,7 +544,7 @@ def test_communication_state_and_connected_are_independent() -> None:
     about it, and a mapping that conflated them would make this impossible to
     express.
     """
-    battery = build_battery(_bess_with({BESS_COMMS_TOPIC: "LOST"}), [_device("lugs-upstream")])
+    battery = _battery(_bess_with({BESS_COMMS_TOPIC: "LOST"}), [_device("lugs-upstream")])
 
     assert battery.communication_state == "LOST"
     assert battery.connected is True
@@ -540,7 +556,7 @@ def test_communication_state_and_connected_are_independent() -> None:
 
 
 def test_pv_metadata_and_feed() -> None:
-    pv = build_pv(_device("pv"), feed_circuit_ids(_circuits()), feed_statuses={})
+    pv = build_pv(_device("pv"), feed_circuit_ids(_circuits()), feed_statuses={}, counts={})
 
     assert pv.vendor_name == "Enphase"
     assert pv.model == "IQ8PLUS-72-2-US"
@@ -552,11 +568,11 @@ def test_pv_relative_position_is_not_guessed() -> None:
     """Retired in v1.0 and only "derivable from connection records (when
     present)". The integration gates control entities on it, so a wrong value
     creates or removes a control."""
-    assert build_pv(_device("pv"), {}, feed_statuses={}).relative_position is None
+    assert build_pv(_device("pv"), {}, feed_statuses={}, counts={}).relative_position is None
 
 
 def test_no_pv_yields_the_empty_snapshot() -> None:
-    assert build_pv(None, {}, feed_statuses={}).vendor_name is None
+    assert build_pv(None, {}, feed_statuses={}, counts={}).vendor_name is None
 
 
 # ---------------------------------------------------------------------------
@@ -663,7 +679,7 @@ def test_the_pv_carries_its_firmware_version() -> None:
     now. Unlike the MID there is no `hardware-version` to carry — the topic reference
     documents five properties on the PV and that is not one of them.
     """
-    pv = build_pv(_device("pv"), {}, feed_statuses={})
+    pv = build_pv(_device("pv"), {}, feed_statuses={}, counts={})
 
     assert pv.software_version == _published("pv", "info/firmware-version")
 
@@ -680,4 +696,4 @@ def test_a_device_publishing_no_revision_reports_none_rather_than_empty_string()
     assert mid is not None
     assert mid.software_version is None
     assert mid.hardware_version is None
-    assert build_pv(_without("pv", "info/firmware-version"), {}, feed_statuses={}).software_version is None
+    assert build_pv(_without("pv", "info/firmware-version"), {}, feed_statuses={}, counts={}).software_version is None

@@ -354,7 +354,8 @@ class SchemaAdapter(Protocol):
         """Translate a requested amperage into what this charger accepts.
 
         Returning None means the value may not be published — above the
-        commissioned ceiling, or otherwise outside what the declaration allows.
+        commissioned ceiling, while a declared ceiling has no readable value, or
+        otherwise outside what the declaration allows.
         The transport refuses rather than clamping: a silently clamped write
         reports a limit the charger is not enforcing.
         """

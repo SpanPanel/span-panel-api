@@ -59,11 +59,13 @@ from span_panel_api_schema_1.catalog import (
     unclassified_units,
     unit_agrees,
 )
-from span_panel_api_schema_1.const import NODE_METER
+from span_panel_api_schema_1.const import NODE_CONNECTION, NODE_METER
 from span_panel_api_schema_1.description import nodes as declared_nodes, optional_str, properties as declared_properties
 from span_panel_api_schema_1.field_metadata import (
+    _DOWNSTREAM_LUGS_CONNECTION_FIELDS,
     _DOWNSTREAM_LUGS_FIELDS,
     _PROPERTY_FIELD_MAP as _ONE_FIELD_MAP,
+    _UPSTREAM_LUGS_CONNECTION_FIELDS,
     _UPSTREAM_LUGS_FIELDS,
 )
 
@@ -240,13 +242,17 @@ def _wire_descriptions(tree: Mapping[str, Mapping[str, str]]) -> list[dict[str, 
 def _catalogued_spellings() -> dict[str, set[tuple[str, str]]]:
     """Snapshot field path -> the `(capability, property)` v1.0 fills it from.
 
-    Derived from the v1.0 metadata table plus the two lugs tables, which is
-    every route the parser has to a field path. Restating it would let the join
+    Derived from the v1.0 metadata table plus the lugs tables, meter and
+    connection, which is every route the parser has to a field path. Restating it would let the join
     go on describing a mapping the parser had moved.
     """
     spellings: dict[str, set[tuple[str, str]]] = {}
     rows = [(node, property_id, path) for _, node, property_id, path in _ONE_FIELD_MAP]
     rows += [(NODE_METER, property_id, path) for property_id, path in _UPSTREAM_LUGS_FIELDS + _DOWNSTREAM_LUGS_FIELDS]
+    rows += [
+        (NODE_CONNECTION, property_id, path)
+        for property_id, path in _UPSTREAM_LUGS_CONNECTION_FIELDS + _DOWNSTREAM_LUGS_CONNECTION_FIELDS
+    ]
     for node, property_id, path in rows:
         spellings.setdefault(path, set()).add((node, property_id))
     return spellings

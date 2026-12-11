@@ -120,6 +120,8 @@ def test_a_late_model_value_only_fills_metadata() -> None:
     assert after == replace(
         before,
         battery=replace(before.battery, model="Battery"),
+        batteries={key: replace(record, model="Battery") for key, record in before.batteries.items()},
         evse={key: replace(charger, model="Charger") for key, charger in before.evse.items()},
     )
+    assert before.batteries, "precondition: the battery is in the snapshot"
     assert before.evse, "precondition: the charger is in the snapshot"

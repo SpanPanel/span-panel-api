@@ -269,7 +269,11 @@ def test_an_off_snapshot_route_that_became_observable_must_be_retired() -> None:
 _FEEDS_ROLE: Declaration = (TYPE_CIRCUIT, "connection", "feeds-role")
 _METER_SHARED_WITH: Declaration = (TYPE_CIRCUIT, "meter", "shared-with-device-ids")
 _SWITCH_SHARED_WITH: Declaration = (TYPE_CIRCUIT, "switch", "shared-with-device-ids")
-_ABSENT_FROM_THE_CAPTURE: frozenset[Declaration] = frozenset({_FEEDS_ROLE, _METER_SHARED_WITH, _SWITCH_SHARED_WITH})
+_CIRCUIT_COUNT: Declaration = (TYPE_CIRCUIT, "connection", "count")
+_LUGS_COUNT: Declaration = (TYPE_LUGS, "connection", "count")
+_ABSENT_FROM_THE_CAPTURE: frozenset[Declaration] = frozenset(
+    {_FEEDS_ROLE, _METER_SHARED_WITH, _SWITCH_SHARED_WITH, _CIRCUIT_COUNT, _LUGS_COUNT}
+)
 """Addressed entries the capture never declares, each proved on a synthetic declaration below."""
 
 _A_LOAD_CIRCUIT = "0ab966b95f92a6a51ec548485aa85f54"
@@ -336,6 +340,42 @@ def test_shared_with_moves_the_snapshot_on_a_circuit_that_declares_it(declaratio
     assert declaration in _CONSUMED_WITHOUT_A_ROW
 
 
+_SOLAR_CIRCUIT = "573066aaddd7b75114c4563ce3af18c4"
+"""The circuit whose `connection/feeds-device-id` names the inverter."""
+_UPSTREAM_LUGS = "lugs-upstream"
+"""The lugs whose `connection/fed-by-device-id` names the battery."""
+
+
+@pytest.mark.parametrize(
+    ("declaration", "owner", "moves"),
+    [
+        (_CIRCUIT_COUNT, _SOLAR_CIRCUIT, {"pv.unit_count", "panel.pv_inverters"}),
+        (_LUGS_COUNT, _UPSTREAM_LUGS, {"battery.unit_count", "panel.batteries"}),
+    ],
+)
+def test_a_count_moves_the_snapshot_on_the_connection_naming_a_device(
+    declaration: Declaration, owner: str, moves: set[str]
+) -> None:
+    """The experiment above, run on a connection given the count the capture lacks.
+
+    The count moves the record of the device the connection names, never the
+    owner's own fields.
+    """
+    _type, node, prop = declaration
+    tree = _tree()
+    description = json.loads(tree[owner]["$description"])
+    description["nodes"][node]["properties"][prop] = {"datatype": "integer"}
+    tree[owner]["$description"] = json.dumps(description)
+    tree[owner][f"{node}/{prop}"] = "1"
+    baseline = _snapshot_fields(_snapshot(tree))
+    tree[owner][f"{node}/{prop}"] = "2"
+    after = _snapshot_fields(_snapshot(tree))
+
+    moved = {path for path, value in after.items() if baseline.get(path) != value}
+    assert moved == moves
+    assert declaration in _CONSUMED_WITHOUT_A_ROW
+
+
 def test_no_addressed_entry_duplicates_a_metadata_row() -> None:
     """The four tables partition the addressed set; they do not overlap.
 
@@ -378,7 +418,7 @@ def test_discovery_finds_every_declaration_nothing_reads() -> None:
     """The converse, so an over-broad addressed table cannot shrink the report.
 
     Together with the test above this pins the output exactly: discovery is the
-    set of declarations that move no snapshot field, less the three routes that
+    set of declarations that move no snapshot field, less the two routes that
     are consumed where no snapshot field can show it.
     """
     moved = _moved()
@@ -399,8 +439,7 @@ def test_discovery_is_not_empty_on_the_reference_tree() -> None:
     """A report that is always empty passes every assertion above.
 
     The reference capture is known to declare properties nothing reads — the
-    `connection/count` pair no producer publishes, the two deliberate skips in
-    `status`, the redundant `*-device-type` echoes. If this ever legitimately
+    two deliberate skips in `status`, the redundant `*-device-type` echoes. If this ever legitimately
     reaches zero, the tests above are the ones that keep meaning something and
     this is the one to delete, deliberately.
     """

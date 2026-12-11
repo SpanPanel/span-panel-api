@@ -43,12 +43,14 @@ from span_panel_api_schema_1.const import (
     PROP_NAME,
     PROP_PRIORITY,
     PROP_RELAY,
+    PROP_SERIAL_NUMBER,
     STATE_READY,
     TYPE_CIRCUIT,
 )
 from span_panel_api_schema_1.description import declared_settable, declares_class, device_type, node_properties
 from span_panel_api_schema_1.devices import feed_circuit_ids
 from span_panel_api_schema_1.field_metadata import build_field_metadata
+from span_panel_api_schema_1.fingerprint import structure_fingerprint
 from span_panel_api_schema_1.panel import integer, positions_outside_model, text
 from span_panel_api_schema_1.snapshot import TreeRoles, build_snapshot, harmonised_evse_keys
 from span_panel_api_schema_1.transport import ControllerRoutes, control_target
@@ -181,8 +183,12 @@ class SchemaOneAdapter:
         self._awaiting: tuple[str, ...] = ()
         # Readiness as last computed, or None once the tree has changed since.
         self._ready: bool | None = None
+        # The structure fingerprint as last digested, or None once the tree
+        # has changed since: the dirty flag `_tree_changed` sets.
+        self._structure_fingerprint: str | None = None
         self._controller.set_on_property_changed_callback(self._on_property_changed)
-        # Every event that can change what `is_ready()` answers; see there.
+        # Every event that can change what `is_ready()` answers, and every one
+        # that can change the declared structure; see there and `_tree_changed`.
         self._controller.set_on_device_discovered_callback(self._tree_changed)
         self._controller.set_on_device_state_changed_callback(self._tree_changed)
         self._controller.set_on_device_removed_callback(self._tree_changed)
@@ -311,9 +317,23 @@ class SchemaOneAdapter:
 
     def build_snapshot(self) -> SpanPanelSnapshot:
         root = self._require_root()
-        snapshot = build_snapshot(root, self._children())
+        children = self._children()
+        snapshot = build_snapshot(root, children, structure_fingerprint=self._current_structure_fingerprint(root, children))
         self._report_positions_outside_model(snapshot)
         return snapshot
+
+    def _current_structure_fingerprint(self, root: DiscoveredDevice, children: list[DiscoveredDevice]) -> str:
+        """The structure fingerprint, digested again only after a tree event.
+
+        Called once `_require_root` has found the tree ready, so the digest is
+        always of a whole tree: while a declared device has yet to describe
+        itself no snapshot is built and nothing is digested. Snapshots between
+        tree events, in real-time mode one per property message, read the
+        cached string.
+        """
+        if self._structure_fingerprint is None:
+            self._structure_fingerprint = structure_fingerprint([root, *children])
+        return self._structure_fingerprint
 
     def _report_positions_outside_model(self, snapshot: SpanPanelSnapshot) -> None:
         """Warn once per panel when its circuits occupy spaces outside its model's range.
@@ -377,22 +397,25 @@ class SchemaOneAdapter:
         one is ambiguous; it is reported only while some inverter is still
         unplaced (no circuit feeds it and no lugs device names it as its
         source), which is the one case its value could still change a key.
+        A battery's declared serial is waited on for the same reason: it is the
+        battery's `batteries` key.
 
         The panel itself is reported while a declared BESS waits on the
         panel's declared firmware version, which decides the BESS meter's frame.
 
-        The feed and model waits are bounded by `FEED_GRACE_S`. A DER may be
-        published with no connection record pointing at it, and a declared
-        model may never be valued; then no value is coming. Both land in the
-        same burst as the circuits' names, so once every name and firmware
-        version has arrived, a feed or model still unvalued after the grace is
-        taken as absent and reported once per device at INFO, rather than the
-        transport warning after the full name timeout. An inverter whose feed
-        was taken as absent is keyed by its device id; a model fills device
-        metadata only, so one that lands later moves nothing. Each device's
-        grace starts when it is first waited on alone and restarts whenever a
-        name or firmware version is missing again, so a device that appears
-        after another's grace has run gets a whole grace of its own.
+        The feed, model and serial waits are bounded by `FEED_GRACE_S`. A DER
+        may be published with no connection record pointing at it, and a
+        declared model or serial may never be valued; then no value is coming.
+        All land in the same burst as the circuits' names, so once every name
+        and firmware version has arrived, a feed, model or serial still unvalued
+        after the grace is taken as absent and reported once per device at
+        INFO, rather than the transport warning after the full name timeout.
+        An inverter whose feed was taken as absent is keyed by its device id,
+        and a battery whose serial was, by its feeding circuit or device id; a
+        model fills device metadata only, so one that lands later moves nothing.
+        Each device's grace starts when it is first waited on alone and restarts
+        whenever a name or firmware version is missing again, so a device that
+        appears after another's grace has run gets a whole grace of its own.
         """
         roles = TreeRoles(self._children())
         missing = [
@@ -401,14 +424,20 @@ class SchemaOneAdapter:
             if PROP_NAME in circuit.get_node_properties(NODE_INFO) and not circuit.get_property(NODE_INFO, PROP_NAME)
         ]
         missing.extend(self._firmware_version_pending(roles))
-        ders = (roles.bess, *roles.pvs, *roles.evse)
+        ders = (*roles.bess, *roles.pvs, *roles.evse)
         graced = {
             device.device_id: f"{NODE_INFO}/{PROP_MODEL}"
             for device in ders
-            if device is not None
-            and PROP_MODEL in device.get_node_properties(NODE_INFO)
-            and device.get_property(NODE_INFO, PROP_MODEL) is None
+            if PROP_MODEL in device.get_node_properties(NODE_INFO) and device.get_property(NODE_INFO, PROP_MODEL) is None
         }
+        # A battery's serial is its `batteries` key, so it is waited on as an
+        # inverter's feed is: a key that moved after the first snapshot would
+        # move what a consumer bound to it.
+        for battery in roles.bess:
+            if PROP_SERIAL_NUMBER in battery.get_node_properties(NODE_INFO) and (
+                battery.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
+            ):
+                graced.setdefault(battery.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
         graced.update(
             (circuit_id, f"{NODE_CONNECTION}/{PROP_FEEDS_DEVICE_ID}")
             for circuit_id in _unvalued_feeds_for_unplaced_pvs(roles)
@@ -452,7 +481,7 @@ class SchemaOneAdapter:
         promise one is never held for it.
         """
         root = self._controller.get_root(self._serial_number)
-        if roles.bess is None or root is None:
+        if not roles.bess or root is None:
             return []
         if PROP_FIRMWARE_VERSION not in root.get_node_properties(NODE_INFO):
             return []
@@ -647,6 +676,12 @@ class SchemaOneAdapter:
         cannot be read as an integer range, bounds nothing extra and the
         ceiling rule above still holds.
 
+        **Refuses every value while a declared ceiling cannot be read.** A
+        charger that declares a ceiling and has not published it, or has
+        published a value that is not a finite number, states a protection this
+        cannot check, so no write is published until it can be. Allowing the
+        write would treat an unreadable hardware limit as no limit at all.
+
         A charger that declares no ceiling is not second-guessed — the catalog
         makes `installer-max` a SHOULD, and the values that bound the write are
         the ones the panel published, not ones this library invents. With no
@@ -658,9 +693,10 @@ class SchemaOneAdapter:
             return None
         device, surface, limit = writable
         ceiling = surface.ceiling
-        commissioned = None if ceiling is None else integer(device, surface.node, ceiling.property_id)
-        if commissioned is not None and amps > commissioned:
-            return None
+        if ceiling is not None:
+            commissioned = integer(device, surface.node, ceiling.property_id)
+            if commissioned is None or amps > commissioned:
+                return None
         if limit.bounds is not None:
             minimum, maximum = limit.bounds
             if (minimum is not None and amps < minimum) or (maximum is not None and amps > maximum):
@@ -798,5 +834,15 @@ class SchemaOneAdapter:
             callback(device_id, node_id, property_id, value)
 
     def _tree_changed(self, *_event: object) -> None:
-        """Forget the remembered readiness. Accepts any of the Controller's tree events."""
+        """Forget the remembered readiness and structure fingerprint. Accepts any of the Controller's tree events.
+
+        Of the four events registered here, two are how the declared structure
+        changes in ebus-sdk 0.22.0: a `$description` received, which is the only
+        path a declaration enters the tree by, and a device removed, which the
+        SDK reports both for a cleared `$state` and for every descendant it
+        drops when a parent stops declaring it. A device first discovered, or
+        changing state, changes no declaration, so the digest that follows
+        finds the structure it found before.
+        """
         self._ready = None
+        self._structure_fingerprint = None

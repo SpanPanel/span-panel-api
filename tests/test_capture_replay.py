@@ -26,10 +26,12 @@ from reference_payloads.captures import (
     capture_snapshot,
     capture_tree,
     circuit_fed_batteries,
+    feeds_awaited_for_unplaced_inverters,
     hosted_circuits,
     shared_meter_peers,
     space_less_meters,
 )
+from span_panel_api_schema_1.adapter import FEED_GRACE_S
 
 _CIRCUIT_TYPE = "energy.ebus.device.circuit"
 _BATTERY_TYPE = "energy.ebus.device.bess"
@@ -155,12 +157,27 @@ def test_the_captures_hold_every_shape_a_selector_finds() -> None:
     assert any(space_less_meters(tree) for tree in trees)
     assert any(circuit_fed_batteries(tree) for tree in trees)
     assert any(shared_meter_peers(tree) for tree in trees)
+    assert any(feeds_awaited_for_unplaced_inverters(tree) for tree in trees)
 
 
 @pytest.mark.parametrize("stem", CAPTURES)
 def test_withholding_a_circuits_values_keeps_it_declared(stem: str) -> None:
-    """A declared device whose values have not arrived is still the tree's device."""
-    circuit_id = hosted_circuits(capture_tree(stem))[0]
+    """A declared device whose values have not arrived is still the tree's device.
+
+    It is waited on for its name with no limit. In the intact capture it is waited
+    on only for the grace, and only where its unvalued feed could still place an
+    inverter; past the grace, only the withheld one is still waited on.
+    """
+    tree = capture_tree(stem)
+    circuit_id = hosted_circuits(tree)[0]
+    now = [100.0]
+    intact = capture_adapter(stem, clock=lambda: now[0])
+    withheld = capture_adapter(stem, drop_values_of=circuit_id, clock=lambda: now[0])
+
     assert circuit_id in capture_snapshot(stem, drop_values_of=circuit_id).circuits
-    assert circuit_id in capture_adapter(stem, drop_values_of=circuit_id).circuit_nodes_missing_names()
-    assert circuit_id not in capture_adapter(stem).circuit_nodes_missing_names()
+    assert circuit_id in withheld.circuit_nodes_missing_names()
+    assert (circuit_id in intact.circuit_nodes_missing_names()) is (circuit_id in feeds_awaited_for_unplaced_inverters(tree))
+
+    now[0] += FEED_GRACE_S
+    assert circuit_id in withheld.circuit_nodes_missing_names()
+    assert circuit_id not in intact.circuit_nodes_missing_names()

@@ -81,8 +81,10 @@ def plant(monkeypatch: pytest.MonkeyPatch) -> Callable[[Plant], None]:
     """Change every snapshot the adapter builds."""
 
     def install(change: Plant) -> None:
-        def planted(panel: DiscoveredDevice, children: list[DiscoveredDevice]) -> SpanPanelSnapshot:
-            return change(build_snapshot(panel, children))
+        def planted(
+            panel: DiscoveredDevice, children: list[DiscoveredDevice], *, structure_fingerprint: str | None = None
+        ) -> SpanPanelSnapshot:
+            return change(build_snapshot(panel, children, structure_fingerprint=structure_fingerprint))
 
         monkeypatch.setattr(adapter_module, "build_snapshot", planted)
 
@@ -178,17 +180,26 @@ def test_a_derivation_that_breaks_its_rule_is_mismatched(small_capture: Path, pl
     assert report.failing_rows() == {RowKey("circuit", "breaker/poles")}
 
 
+def _without_battery_vendor(snapshot: SpanPanelSnapshot) -> SpanPanelSnapshot:
+    """The battery's vendor dropped wherever the snapshot carries the battery: `battery` and `batteries`."""
+    return replace(
+        snapshot,
+        battery=replace(snapshot.battery, vendor_name=None),
+        batteries={key: replace(record, vendor_name=None) for key, record in snapshot.batteries.items()},
+    )
+
+
 def test_a_published_property_that_reaches_nothing_is_silently_dropped(
     small_capture: Path, plant: Callable[[Plant], None]
 ) -> None:
-    plant(lambda snapshot: replace(snapshot, battery=replace(snapshot.battery, vendor_name=None)))
+    plant(_without_battery_vendor)
     report = run_cell(small_capture, MAIN32_RULES)
     assert report.silently_dropped == (RowKey("bess", "info/vendor-name"),)
     assert report.deferred == ()
 
 
 def test_a_deferred_row_is_reported_apart_from_the_silent_drops(small_capture: Path, plant: Callable[[Plant], None]) -> None:
-    plant(lambda snapshot: replace(snapshot, battery=replace(snapshot.battery, vendor_name=None)))
+    plant(_without_battery_vendor)
     key = RowKey("bess", "info/vendor-name")
     report = run_cell(small_capture, replace(MAIN32_RULES, deferred={key: "planted for this test"}))
     assert report.silently_dropped == ()

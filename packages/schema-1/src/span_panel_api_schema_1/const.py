@@ -47,6 +47,7 @@ PROP_FEEDS_DEVICE_STATUS = "feeds-device-status"
 PROP_FEEDS_ROLE = "feeds-role"
 PROP_SHARED_WITH_DEVICE_IDS = "shared-with-device-ids"
 PROP_OVERCURRENT_PROTECTION = "overcurrent-protection"
+PROP_SERVICE_RATING = "service-rating"
 PROP_BUSBAR_CURRENT = "busbar-current"
 PROP_FREQUENCY = "frequency"
 PROP_NOMINAL_VOLTAGE = "nominal-voltage"
@@ -72,6 +73,10 @@ them anywhere else. They stay discovery rows, which carry no values.
 """
 PROP_FED_BY_DEVICE_ID = "fed-by-device-id"
 PROP_FED_BY_DEVICE_STATUS = "fed-by-device-status"
+PROP_FED_BY_DEVICE_TYPE = "fed-by-device-type"
+# How many physical units stand behind the device a connection names, on a
+# circuit's or lugs device's `connection` node.
+PROP_COUNT = "count"
 NODE_DOOR = "door"
 NODE_GRID = "grid"
 NODE_INFO = "info"
@@ -105,6 +110,13 @@ PROP_RELAY = "relay"
 PROP_RELAY_CONTROLLABLE = "relay-controllable"
 PROP_RELAY_REQUESTER = "relay-requester"
 PROP_SPACES = "spaces"
+# A circuit's labels, from its `info` node: comma-separated lists of what it
+# serves and where, and whether it was commissioned for a single load.
+PROP_TAGS = "tags"
+PROP_LOCATIONS = "locations"
+PROP_DEDICATED = "dedicated"
+# Whether the enclosure hosts a circuit in a breaker space or only measures it.
+PROP_CONNECTION_POINT = "connection-point"
 
 # shed node
 PROP_ASSERTED_ISLANDING_STATE = "asserted-islanding-state"

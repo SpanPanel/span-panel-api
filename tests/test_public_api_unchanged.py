@@ -78,6 +78,12 @@ EXPECTED_PUBLIC_API = {
     "ControlInterceptionProtocol",
     "is_discovery_path",
     # Snapshots
+    # Unchanged 2026-12-10: `SpanBatterySnapshot` gains `device_id`, `node_id`,
+    # `unit_count` and `unit_count_declared`, `SpanPVSnapshot` gains the two
+    # unit-count fields, and `SpanPanelSnapshot` gains `batteries` and
+    # `legacy_battery_key`. Purely additive -- each defaults to `None` or an
+    # empty map, the flat schema populates none of them, and no name is added
+    # here.
     "SpanBatterySnapshot",
     "SpanCircuitSnapshot",
     "SpanEvseSnapshot",
@@ -85,6 +91,13 @@ EXPECTED_PUBLIC_API = {
     # Purely additive -- no flat panel publishes a MID, so nothing existing changes.
     "SpanMidSnapshot",
     "SpanPVSnapshot",
+    # Unchanged 2026-12-10: `SpanPanelSnapshot` gains `service_rating_a`,
+    # `feedthrough_feeds_role` (typed by the `FeedsRole` exported below),
+    # `lugs_fed_by_device_type` and `data_model_version`. Purely additive --
+    # each defaults to `None`, the flat schema declares none of them, and no
+    # name is added here. It also gains `structure_fingerprint`, a digest of
+    # the declared tree; defaulted to `None`, which the flat schema leaves, and
+    # computed by the schema-1 adapter alone.
     "SpanPanelSnapshot",
     # Added 2026-08-19: the enclosure's Power Control System (UL 3141 import
     # limiting). Purely additive for the same reason as the MID -- no flat panel
@@ -97,6 +110,13 @@ EXPECTED_PUBLIC_API = {
     # the field defaults to `None`, and the flat schema declares no roles.
     "FEEDS_ROLES",
     "FeedsRole",
+    # Added 2026-12-10: the closed set a circuit's `connection/connection-point`
+    # declares, read into `SpanCircuitSnapshot.connection_point`. Purely
+    # additive -- the field defaults to `None`, as do `poles`, `tags`,
+    # `locations` and `dedicated`, added beside it, and the flat schema declares
+    # none of them.
+    "CONNECTION_POINTS",
+    "ConnectionPoint",
     # Added 2026-10-09: the closed set a circuit's `breaker/protection-functions`
     # lists, read into `SpanCircuitSnapshot.protection_functions`. Purely
     # additive -- the field defaults to `None`.

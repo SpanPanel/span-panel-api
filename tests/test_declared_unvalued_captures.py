@@ -16,7 +16,14 @@ import logging
 
 import pytest
 
-from reference_payloads.captures import CAPTURES, CaptureTree, capture_adapter, capture_snapshot, capture_tree
+from reference_payloads.captures import (
+    CAPTURES,
+    CaptureTree,
+    capture_adapter,
+    capture_snapshot,
+    capture_tree,
+    feeds_awaited_for_unplaced_inverters,
+)
 from span_panel_api_schema_1.adapter import FEED_GRACE_S
 
 _BATTERY_TYPE = "energy.ebus.device.bess"
@@ -24,8 +31,10 @@ _LUGS_TYPE = "energy.ebus.device.lugs"
 _DER_TYPES = frozenset({_BATTERY_TYPE, "energy.ebus.device.pv", "energy.ebus.device.evse"})
 
 _MODEL = "info/model"
+_SERIAL = "info/serial-number"
 _DIRECTION = "info/direction"
 _FED_BY_DEVICE_ID = "connection/fed-by-device-id"
+_FEEDS_DEVICE_ID = "connection/feeds-device-id"
 
 
 def _batteries(tree: CaptureTree) -> tuple[str, ...]:
@@ -40,6 +49,15 @@ def _unvalued_models(tree: CaptureTree) -> tuple[str, ...]:
         if tree.device_type(device_id) in _DER_TYPES
         and tree.declares(device_id, _MODEL)
         and tree.value(device_id, _MODEL) is None
+    )
+
+
+def _unvalued_serials(tree: CaptureTree) -> tuple[str, ...]:
+    """Batteries that declare a serial and publish none: their key is still to come."""
+    return tuple(
+        battery_id
+        for battery_id in _batteries(tree)
+        if tree.declares(battery_id, _SERIAL) and tree.value(battery_id, _SERIAL) is None
     )
 
 
@@ -78,35 +96,57 @@ def test_the_captures_hold_a_battery_that_has_not_reported() -> None:
     )
 
 
-@pytest.mark.parametrize("stem", CAPTURES)
-def test_the_device_model_wait_releases_after_the_grace(stem: str, caplog: pytest.LogCaptureFixture) -> None:
-    """A model that is declared and never published holds connecting for the grace only.
+def _graced(tree: CaptureTree) -> dict[str, str]:
+    """Device id -> the declared, unvalued `node/property` the adapter waits on for the grace only.
 
-    Before the grace has run the device is still waited on, so a model landing in
-    the same burst as the rest of the tree still makes the first snapshot. After
-    it, the device is no longer waited on, and each is reported once at INFO.
+    A DER's model, a battery's serial, and the feed of a circuit while some
+    inverter is unplaced. A battery missing both is reported for its model.
+    Exact, so a capture whose batteries publish their serials waits on none.
     """
-    tree = capture_tree(stem)
-    unvalued = _unvalued_models(tree)
+    return {
+        **dict.fromkeys(_unvalued_serials(tree), _SERIAL),
+        **dict.fromkeys(_unvalued_models(tree), _MODEL),
+        **dict.fromkeys(feeds_awaited_for_unplaced_inverters(tree), _FEEDS_DEVICE_ID),
+    }
+
+
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_the_model_serial_and_feed_waits_release_after_the_grace(stem: str, caplog: pytest.LogCaptureFixture) -> None:
+    """A declared model, serial or feed that is never published holds connecting for the grace only.
+
+    Before the grace has run the device is still waited on, so a value landing in
+    the same burst as the rest of the tree still makes the first snapshot; in an
+    intact capture nothing else is. After it, no device is waited on, and each is
+    reported once at INFO with the property it did not publish.
+    """
+    graced = _graced(capture_tree(stem))
     now = [100.0]
     adapter = capture_adapter(stem, clock=lambda: now[0])
 
-    assert set(unvalued) <= set(adapter.circuit_nodes_missing_names())
+    assert sorted(adapter.circuit_nodes_missing_names()) == sorted(graced)
 
     now[0] += FEED_GRACE_S
     with caplog.at_level(logging.INFO, logger="span_panel_api_schema_1.adapter"):
         assert adapter.circuit_nodes_missing_names() == []
         assert adapter.circuit_nodes_missing_names() == []
 
-    reported = [record for record in caplog.records if record.levelno == logging.INFO]
-    assert sorted(device_id for record in reported for device_id in unvalued if device_id in record.getMessage()) == (
-        sorted(unvalued)
-    )
-    assert len(reported) == len(unvalued)
+    reported = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
+    named = [
+        (device_id, path)
+        for message in reported
+        for device_id, path in graced.items()
+        if message.startswith(f"{device_id} declares {path} ")
+    ]
+    assert sorted(named) == sorted(graced.items())
+    assert len(reported) == len(graced)
 
 
 def test_the_captures_hold_a_device_model_that_is_never_published() -> None:
     assert any(_unvalued_models(capture_tree(stem)) for stem in CAPTURES)
+
+
+def test_the_captures_hold_a_feed_awaited_for_an_unplaced_inverter() -> None:
+    assert any(feeds_awaited_for_unplaced_inverters(capture_tree(stem)) for stem in CAPTURES)
 
 
 @pytest.mark.parametrize("stem", CAPTURES)

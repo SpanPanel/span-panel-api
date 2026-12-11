@@ -1,4 +1,4 @@
-"""Every property the r202639 reference captures declare reaches the snapshot, faithfully.
+"""Every property the reference captures declare reaches the snapshot, faithfully.
 
 The same measurement as the MAIN 32 cells, over each vendored reference capture
 (`tests/fixtures/captures/`, pinned by `test_captures_unchanged.py`): each
@@ -19,35 +19,24 @@ from typing import Final
 
 import pytest
 
-from reference_payloads.captures import CAPTURES, capture_path
+from reference_payloads.captures import CAPTURES, capture_path, capture_tree
 
 from .harness import DropReason, Fate, FidelityReport, RowKey, run_cell
-from .rules_captured import CAPTURED_RULES
+from .rules_captured import CAPTURED_RULES, LUGS_LINK_STATUS, captured_rules, upstream_lugs_link
 
 _PEER_TYPE: Final = (
     "the declared type of the device the record names, which the library reads from that device's own "
     "$description when it sorts the tree"
-)
-_DISPATCH: Final = "chooses which adapter parses the tree, so it is consumed before any snapshot exists"
-_NODE_RULE: Final = (
-    "an identity or topology property, which extension.build_extension_properties skips by node: "
-    "a label or a wiring fact, never a reading"
 )
 _SITE: Final = (
     "where the panel is installed: on the identity node, which is never a reading, and on "
     "const.SITE_PROPERTIES wherever else a device declares it"
 )
 
+
 DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
-    RowKey("circuit", "connection/count"): _NODE_RULE,
     RowKey("circuit", "connection/feeds-device-type"): _PEER_TYPE,
-    RowKey("circuit", "info/dedicated"): _NODE_RULE,
-    RowKey("circuit", "info/locations"): _NODE_RULE,
-    RowKey("circuit", "info/tags"): _NODE_RULE,
-    RowKey("lugs-downstream", "connection/feeds-role"): _NODE_RULE,
-    RowKey("lugs-upstream", "connection/service-rating"): _NODE_RULE,
     RowKey("panel", "info/address-lines"): _SITE,
-    RowKey("panel", "info/data-model-version"): _DISPATCH,
     RowKey("panel", "info/latitude"): _SITE,
     RowKey("panel", "info/locality"): _SITE,
     RowKey("panel", "info/longitude"): _SITE,
@@ -57,20 +46,13 @@ DROPPED_WITH_A_VALUE: Final[Mapping[RowKey, str]] = {
 }
 """The valued rows a drop rule covers in some reference capture, each reviewed, with why dropping it is right."""
 
-DROPPED_BY_THE_NODE_RULE: Final = (
-    RowKey("circuit", "info/tags"),
-    RowKey("circuit", "info/locations"),
-    RowKey("circuit", "info/dedicated"),
-    RowKey("circuit", "connection/backed-up"),
-    RowKey("lugs-upstream", "connection/service-rating"),
-    RowKey("lugs-downstream", "connection/feeds-role"),
-)
+DROPPED_BY_THE_NODE_RULE: Final = (RowKey("circuit", "connection/backed-up"),)
 """Properties the library reads into nothing on purpose, by the identity and topology node rule."""
 
 
 @cache
 def _report(stem: str) -> FidelityReport:
-    return run_cell(capture_path(stem), CAPTURED_RULES)
+    return run_cell(capture_path(stem), captured_rules(capture_tree(stem)))
 
 
 def _why(report: FidelityReport, leaves: tuple[str, ...]) -> str:
@@ -83,8 +65,23 @@ def test_no_property_is_silently_dropped(stem: str) -> None:
 
 
 @pytest.mark.parametrize("stem", CAPTURES)
-def test_nothing_is_deferred(stem: str) -> None:
-    assert _report(stem).deferred == ()
+def test_exactly_the_capture_s_own_deferral_holds(stem: str) -> None:
+    """Each capture defers exactly what its rules defer for its shape, and nothing else.
+
+    Where the rules defer nothing, a dropped value is a silent drop; where they
+    defer a row the library maps, the row is not deferred and this fails.
+    """
+    assert set(_report(stem).deferred) == set(captured_rules(capture_tree(stem)).deferred)
+
+
+def test_the_captures_hold_the_lugs_link_status_both_deferred_and_read() -> None:
+    """Some capture's upstream lugs value a link status the library reads, and some one it defers."""
+    valued = [stem for stem in CAPTURES if (link := upstream_lugs_link(capture_tree(stem))) and link[1] is not None]
+    deferred = {LUGS_LINK_STATUS in _report(stem).deferred for stem in valued}
+    mapped = {Fate.MAPPED in _report(stem).rows.get(LUGS_LINK_STATUS, ()) for stem in valued}
+
+    assert deferred == {True, False}
+    assert mapped == {True, False}
 
 
 @pytest.mark.parametrize("stem", CAPTURES)
@@ -142,9 +139,11 @@ def test_no_device_is_named_by_its_own_id(stem: str) -> None:
     assert sorted(device_id for device_id, name in names.items() if name == device_id) == []
 
 
-def test_every_intentional_drop_and_derivation_cites_code() -> None:
-    assert set(CAPTURED_RULES.drops) == set(DropReason)
-    assert all(reason.strip() for reason in CAPTURED_RULES.justifications.values())
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_every_intentional_drop_and_derivation_cites_code(stem: str) -> None:
+    rules = captured_rules(capture_tree(stem))
+    assert set(rules.drops) == set(DropReason)
+    assert all(reason.strip() for reason in rules.justifications.values())
 
 
 def test_every_derivation_is_needed() -> None:

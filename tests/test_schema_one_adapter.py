@@ -632,6 +632,26 @@ def test_a_der_missing_its_declared_model_is_reported_alongside_circuits() -> No
     assert "pv" not in adapter.circuit_nodes_missing_names()
 
 
+def test_a_battery_missing_its_declared_serial_is_reported() -> None:
+    """The serial is the battery's `batteries` key.
+
+    A first snapshot built before it arrives keys the battery by its feeding
+    circuit or device id; the serial's arrival would then move the key, and
+    whatever a consumer bound to it.
+    """
+    waiting = SchemaOneAdapter(PANEL, _schema())
+    tree = {device_id: dict(topics) for device_id, topics in _TREE.items()}
+    del tree["bess"]["info/serial-number"]
+    _feed(waiting, tree=tree)
+
+    assert waiting.circuit_nodes_missing_names() == ["bess"]
+
+    waiting.handle_message("ebus/5/bess/info/serial-number", _TREE["bess"]["info/serial-number"])
+
+    assert waiting.circuit_nodes_missing_names() == []
+    assert waiting.build_snapshot().legacy_battery_key == _TREE["bess"]["info/serial-number"]
+
+
 def test_a_circuit_missing_its_declared_feed_is_reported() -> None:
     """The feed decides each inverter's `pv_inverters` key.
 

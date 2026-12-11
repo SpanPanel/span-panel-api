@@ -41,11 +41,13 @@ from .factory import create_span_client
 from .models import (
     ADOPTION_IDENTITY_NODE,
     ADOPTION_TOPOLOGY_NODE,
+    CONNECTION_POINTS,
     DISCOVERY_NAMESPACE,
     FEEDS_ROLES,
     PROTECTION_FUNCTIONS,
     AdoptedDevice,
     AdoptedProperty,
+    ConnectionPoint,
     ControlTarget,
     DiscoveredMetadata,
     ExtensionProperty,
@@ -173,6 +175,10 @@ __all__ = [  # noqa: RUF022
     # `SpanCircuitSnapshot.feeds_role`.
     "FEEDS_ROLES",
     "FeedsRole",
+    # Whether the enclosure hosts a circuit or only measures it, from its
+    # `connection/connection-point`, read into `SpanCircuitSnapshot.connection_point`.
+    "CONNECTION_POINTS",
+    "ConnectionPoint",
     # What a circuit's `breaker/protection-functions` lists, read into
     # `SpanCircuitSnapshot.protection_functions`.
     "PROTECTION_FUNCTIONS",

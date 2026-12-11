@@ -9,7 +9,9 @@ therefore reaches the SDK; importing `bootstrap` does not.
 tree is not directly usable, every consumer of it has to replay the retained
 topics through `DiscoveredDevice` first, and separating the two would put the
 same twelve lines in each of the test modules that read it. `replay` is the same
-step one level up, for a test that wants the adapter rather than the devices.
+step one level up, for a test that wants the adapter rather than the devices,
+and `deliver` its second half, for a test that sends a tree to an adapter it
+already has.
 
 **The bytes come out of the installed wheel, not out of this tree.** The capture
 is package data of `span-panel-api-schema-1` — read through
@@ -162,13 +164,36 @@ def replay(
         ),
         clock=clock,
     )
+    deliver(adapter, tree, root_id, withhold_description_of=withhold_description_of)
+    return adapter
+
+
+def deliver(
+    adapter: SchemaOneAdapter,
+    tree: RetainedTopicTree,
+    root_id: str,
+    *,
+    withhold_description_of: str | None = None,
+) -> None:
+    """Feed a whole tree to an adapter that may already hold one, as a broker replays it on a reconnect.
+
+    `replay`'s delivery, root first and then the rest in the tree's order, for a
+    test that sends a second tree, or the same one again, to the adapter it has.
+    """
     for device_id in [root_id, *(other for other in tree if other != root_id)]:
         topics = tree[device_id]
-        prefix = f"{_DOMAIN}/{_HOMIE_VERSION}/{device_id}"
         if device_id != withhold_description_of:
-            adapter.handle_message(f"{prefix}/$description", topics["$description"])
-            adapter.handle_message(f"{prefix}/$state", topics.get("$state", _DEFAULT_STATE))
+            send(adapter, device_id, "$description", topics["$description"])
+            send(adapter, device_id, "$state", topics.get("$state", _DEFAULT_STATE))
         for topic, value in topics.items():
             if not topic.startswith("$"):
-                adapter.handle_message(f"{prefix}/{topic}", retained_payload(value))
-    return adapter
+                send(adapter, device_id, topic, retained_payload(value))
+
+
+def send(adapter: SchemaOneAdapter, device_id: str, topic: str, payload: str) -> None:
+    """Deliver one message to the adapter: `topic` is the device's own, `$state` or `node/property`.
+
+    `payload` goes as given, so `""` is a clear; a value read from a tree goes
+    through `retained_payload` first.
+    """
+    adapter.handle_message(f"{_DOMAIN}/{_HOMIE_VERSION}/{device_id}/{topic}", payload)

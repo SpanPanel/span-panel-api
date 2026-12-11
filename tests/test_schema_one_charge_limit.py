@@ -29,7 +29,7 @@ from conftest import FAST_CONTROL_DEADLINES, acking_bridge
 
 from ebus_sdk.homie import DiscoveredDevice
 
-from reference_payloads.captures import CAPTURES, capture_snapshot, capture_tree
+from reference_payloads.captures import CAPTURES, capture_adapter, capture_snapshot, capture_tree
 from reference_payloads.schema_one import device_from_topics, parent_child_tree
 from span_panel_api.exceptions import SpanPanelServerError
 from span_panel_api.models import V2HomieSchema
@@ -638,6 +638,31 @@ def test_a_charger_with_no_ceiling_is_not_second_guessed() -> None:
     assert adapter.set_evse_charge_limit_target(key).topic == f"ebus/5/{EVSE}/config/user-max-charge-current/set"
 
 
+@pytest.mark.parametrize("published", ["garbage", "thirty-two", "nan", "inf"])
+def test_a_declared_ceiling_with_an_unreadable_value_refuses_every_write(published: str) -> None:
+    """The charger states a ceiling and its value cannot be read, so no write is known to be inside it.
+
+    The control is still offered, and the other charger, whose ceiling reads, still accepts.
+    """
+    adapter = _adapter(_tree(**{EVSE: {CEILING_TOPIC: published}}))
+    key = _key(adapter, EVSE)
+
+    assert adapter.set_evse_charge_limit_target(key) is not None
+    assert adapter.evse_charge_limit_payload(key, _declared_minimum(EVSE)) is None
+    assert adapter.evse_charge_limit_payload(_key(adapter, EVSE_2), _declared_minimum(EVSE_2)) == str(
+        _declared_minimum(EVSE_2)
+    )
+
+
+def test_a_declared_ceiling_not_yet_published_refuses_every_write() -> None:
+    """Declared and unvalued is not the same as undeclared: the protection exists and cannot be checked yet."""
+    adapter = _adapter(_tree(**{EVSE: {CEILING_TOPIC: None}}))
+    key = _key(adapter, EVSE)
+
+    assert adapter.set_evse_charge_limit_target(key) is not None
+    assert adapter.evse_charge_limit_payload(key, _declared_minimum(EVSE)) is None
+
+
 def test_a_declared_maximum_bounds_a_charger_that_publishes_no_ceiling() -> None:
     """With no ceiling the declared `$format` maximum is still a published bound."""
     topics = dict(_TREE[EVSE])
@@ -796,6 +821,45 @@ def test_each_captured_charger_reports_the_range_it_declares(stem: str) -> None:
 def test_the_captures_hold_a_declared_range() -> None:
     """Without one, the test above compares two empty lists and proves nothing."""
     assert any(_captured_ranges(stem) for stem in CAPTURES)
+
+
+def _captured_ceilings(stem: str) -> dict[str, tuple[int, int, int]]:
+    """Serial -> (published ceiling, declared minimum, declared maximum), for each charger valuing its ceiling.
+
+    Only chargers that declare the limit settable, since a write to any other is refused before its ceiling is read.
+    """
+    tree = capture_tree(stem)
+    ceilings: dict[str, tuple[int, int, int]] = {}
+    for device_id in tree.devices:
+        published = tree.value(device_id, CEILING_TOPIC) if tree.device_type(device_id) == _EVSE_TYPE else None
+        serial = tree.value(device_id, "info/serial-number")
+        if published is None or serial is None:
+            continue
+        limit = json.loads(tree.devices[device_id].description)["nodes"]["config"]["properties"]["user-max-charge-current"]
+        if limit.get("settable") is not True:
+            continue
+        low, high = limit["format"].split(":")
+        ceilings[serial] = (int(published), int(low), int(high))
+    return ceilings
+
+
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_a_captured_charger_accepts_a_write_at_or_below_its_published_ceiling(stem: str) -> None:
+    """A ceiling the panel values still bounds the write, and nothing else refuses it."""
+    adapter = capture_adapter(stem)
+    keys = {evse.serial_number: key for key, evse in adapter.build_snapshot().evse.items()}
+    for serial, (ceiling, minimum, maximum) in _captured_ceilings(stem).items():
+        key = keys[serial]
+        highest = min(ceiling, maximum)
+
+        assert adapter.evse_charge_limit_payload(key, highest) == str(highest)
+        assert adapter.evse_charge_limit_payload(key, minimum) == str(minimum)
+        assert adapter.evse_charge_limit_payload(key, ceiling + 1) is None
+
+
+def test_the_captures_hold_a_charger_that_values_its_ceiling() -> None:
+    """Without one, the test above checks nothing."""
+    assert any(_captured_ceilings(stem) for stem in CAPTURES)
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the **last public release**, never against the beta before it. What one
 beta corrected in an earlier beta does not appear at all: from the point of view of somebody upgrading between released versions, it never happened.
 
+## [3.10.0]
+
+Snapshots carry every battery a panel declares, more of what its circuits and lugs declare, the number of units behind each battery and inverter, and a fingerprint of the declared device tree, which `span-panel-api-schema-1` 1.6.0 or newer fills.
+
+### Added
+
+- **`SpanCircuitSnapshot.poles`** is the number of poles of a circuit's breaker, `None` where the circuit publishes no pole count or one that is not a finite number.
+- **`SpanCircuitSnapshot.tags`** lists the kinds of load a circuit serves, as the panel publishes them, `None` where it publishes none and never an empty tuple.
+- **`SpanCircuitSnapshot.locations`** lists where in the home a circuit serves, as the panel publishes them, `None` where it publishes none and never an empty tuple.
+- **`SpanCircuitSnapshot.dedicated`** says whether a circuit was commissioned as serving a single load, `None` where the circuit publishes no such flag or a value other than `true` or `false`.
+- **`SpanCircuitSnapshot.connection_point`** says whether the enclosure hosts a circuit in a breaker space (`BRANCH`) or only meters it (`MONITORED`), `None` where the circuit publishes neither.
+- **`ConnectionPoint` and `CONNECTION_POINTS`** are exported beside `FeedsRole` and `FEEDS_ROLES`, naming the values `SpanCircuitSnapshot.connection_point` takes.
+- **`SpanPanelSnapshot.service_rating_a`** is the utility service rating at the upstream lugs in amperes, `None` where unpublished, and neither `main_breaker_rating_a` nor `upstream_protection_rating_a` falls back to it.
+- **`SpanPanelSnapshot.feedthrough_feeds_role`** is what the feedthrough lugs declare they feed, such as `SUBPANEL` or `UNUSED`, `None` where they publish no role in `FEEDS_ROLES`.
+- **`SpanPanelSnapshot.lugs_fed_by_device_type`** is the class of the device the upstream lugs say feeds them, such as `bess` or `distribution-enclosure`, even where that device is not on the panel's tree, `None` where unpublished.
+- **`SpanPanelSnapshot.data_model_version`** is the eBus data model version the panel publishes, `None` where unpublished and on a flat panel.
+- **`SpanPanelSnapshot.batteries`** carries every battery the panel declares, keyed by its serial number, else the id of the circuit that feeds it, else its device id.
+- **`SpanBatterySnapshot.device_id` and `node_id`** give a battery's id on the wire and its key in `SpanPanelSnapshot.batteries`.
+- **`SpanPanelSnapshot.legacy_battery_key`** is the `batteries` key of the first battery in tree order, the one `SpanPanelSnapshot.battery` described before, so a consumer that showed one battery can stay bound to it when a panel publishes more.
+- **`SpanBatterySnapshot.unit_count` and `SpanPVSnapshot.unit_count`** give how many physical units stand behind a battery or an inverter, from the `connection/count` of the one circuit or lugs connection that names it, `None` where none or more than one
+  names it, and never defaulted to 1.
+- **`SpanBatterySnapshot.unit_count_declared` and `SpanPVSnapshot.unit_count_declared`** say whether the one connection that names a battery or an inverter declares a count, so a consumer can tell a count not yet published from one the panel does not
+  declare.
+- **`SpanPanelSnapshot.structure_fingerprint`** is an opaque digest of which devices a panel's tree holds and what each declares, which changes when a device is added or removed or its declarations change, which a value, or a description republished with
+  only its version or device name changed, leaves alone, and which is `None` on a flat panel.
+
+### Changed
+
+- **`SpanPanelSnapshot.battery` describes the batteries together when a panel declares more than one**, carrying only their shared vendor and model, their summed nameplate capacity and stored energy, a state of charge from those sums and a link that is
+  down if any is down, rather than whichever one the adapter met first.
+- **The `schema-1` extra requires `span-panel-api-schema-1` 1.6.0 or newer**, the adapter that fills the fields this release adds.
+
+### Fixed
+
+- **With `span-panel-api-schema-1` 1.6.0 or newer, `set_evse_charge_limit()` refuses every value while a charger declares a charge-current ceiling that is unpublished or not a finite number**, where such a ceiling bounded no write.
+
 ## [3.9.1]
 
 Reading a panel's schema without an `ssl_context` no longer logs a warning naming credentials the read never carries, and the two postures for which that warning was the only line now warn for themselves: a broker connection without TLS, and a pinned TLS

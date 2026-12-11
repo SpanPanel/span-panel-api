@@ -24,6 +24,12 @@ type FeedsRole = Literal["LOADS", "SUBPANEL", "SOLAR", "STORAGE", "GENERATOR", "
 FEEDS_ROLES: Final[tuple[FeedsRole, ...]] = ("LOADS", "SUBPANEL", "SOLAR", "STORAGE", "GENERATOR", "MIXED", "UNUSED")
 """Every `FeedsRole`, for reading a wire value into one."""
 
+type ConnectionPoint = Literal["BRANCH", "MONITORED"]
+"""Whether the enclosure hosts a circuit or only measures it, as `connection/connection-point` declares it."""
+
+CONNECTION_POINTS: Final[tuple[ConnectionPoint, ...]] = ("BRANCH", "MONITORED")
+"""Every `ConnectionPoint`, for reading a wire value into one."""
+
 type ProtectionFunction = Literal["OVERCURRENT", "SHORT_CIRCUIT", "GROUND_FAULT", "ARC_FAULT"]
 """One protection a circuit's breaker provides, as `breaker/protection-functions` lists it."""
 
@@ -58,9 +64,10 @@ class SpanCircuitSnapshot:
     is_never_backup: bool  # v1: Circuit.isNeverBackup | v2: circuit/never-backup
     device_type: str = "circuit"  # "circuit" | "pv" | "evse"
     relative_position: str = ""  # PV/EVSE: "IN_PANEL" | "UPSTREAM" | "DOWNSTREAM"
-    # From the breaker's pole count. `None` where the circuit publishes no pole
-    # count: a meter outside the panel has no breaker, and a breaker whose count
-    # has not arrived has not said.
+    # From the breaker's pole count, the same count as `poles`. `None` where the
+    # circuit publishes no pole count or one that is not a finite number: a meter
+    # outside the panel has no breaker, and a breaker whose count has not
+    # arrived has not said.
     is_240v: bool | None = False
     current_a: float | None = None
     breaker_rating_a: float | None = None
@@ -146,6 +153,44 @@ class SpanCircuitSnapshot:
     still a circuit. The flat schema declares no roles.
     """
 
+    poles: int | None = None
+    """The number of poles of the circuit's breaker, from `breaker/poles`.
+
+    `None` where the circuit declares no pole count, has not published it, or
+    publishes one that is not a finite number: a meter outside the panel has no
+    breaker. `is_240v` is read from the same count. The flat schema publishes
+    no count.
+    """
+    tags: tuple[str, ...] | None = None
+    """The kinds of load the circuit serves, from `info/tags`.
+
+    The comma-separated items as published, each stripped, in published order,
+    without empty items. `None` where the circuit declares no tags, has not
+    published them, or publishes no item, so never `()`.
+    """
+    locations: tuple[str, ...] | None = None
+    """Where in the home the circuit serves, from `info/locations`.
+
+    Read as `tags` is.
+    """
+    dedicated: bool | None = None
+    """Whether the circuit was commissioned as serving a single load, from `info/dedicated`.
+
+    `True` or `False` as the wire boolean says. `None` where the circuit
+    declares no such flag, has not published it, or publishes a value other
+    than `true` or `false`, so never `False` for a flag the panel has not set.
+    """
+    connection_point: ConnectionPoint | None = None
+    """Whether the enclosure hosts the circuit or only measures it, from `connection/connection-point`.
+
+    `BRANCH` for a circuit in a breaker space, `MONITORED` for one the
+    enclosure only meters. `None` where the circuit declares none, has not
+    published it, or publishes a value outside `CONNECTION_POINTS`. Reported as
+    published: `measures_outside_panel` is still read from whether the circuit
+    declares breaker spaces, as it is on firmware that publishes no connection
+    point, and not from this. The flat schema declares none.
+    """
+
 
 @dataclass(frozen=True, slots=True)
 class SpanPVSnapshot:
@@ -223,6 +268,30 @@ class SpanPVSnapshot:
     because that id stays put when the inverter's own device id changes, and
     `device_id` otherwise. `None` also on a `pv` that describes several
     inverters together.
+    """
+
+    unit_count: int | None = None
+    """How many physical units stand behind this inverter, from the `connection/count` of the connection naming it.
+
+    Read where exactly one circuit or lugs device names the inverter: a
+    circuit through its `connection/feeds-device-id`, a lugs device through its
+    `connection/fed-by-device-id`, the two references the panel values. `None`
+    where that connection declares no count or has not published it, where no
+    connection or more than one names the inverter (the specification sums flow
+    across connection points, never counts), on a `pv` that describes several
+    inverters together, and on the flat schema. Never derived from how many
+    inverters the panel publishes, and never defaulted to 1.
+    """
+
+    unit_count_declared: bool | None = None
+    """Whether the one connection naming this inverter declares `connection/count`.
+
+    `True` where it declares one, valued or not, and `False` where it declares
+    none, or where more than one connection names the inverter, so that no
+    count can be read. `None` where no connection names the inverter, on a `pv`
+    that describes several inverters together, and on the flat schema. Read
+    from the declaration, not from a value: a count declared and never
+    published is `True` here with `unit_count` `None`.
     """
 
 
@@ -606,6 +675,49 @@ class SpanBatterySnapshot:
     # None where no circuit feeds the battery, as when it sits ahead of the
     # upstream lugs, and on the flat schema.
     feed_circuit_id: str | None = None
+
+    device_id: str | None = None
+    """The battery's id on the wire, the v1.0 device id. v1.0 only.
+
+    For addressing and diagnostics, never for identity: see `node_id`. `None`
+    on the absent record, on a `battery` that describes several batteries
+    together, and on the flat schema.
+    """
+
+    node_id: str | None = None
+    """This battery's key in `SpanPanelSnapshot.batteries`. v1.0 only.
+
+    Named after `SpanPVSnapshot.node_id`, which plays the same role for
+    inverters. It is the battery's `info/serial-number`, stripped, where it
+    publishes a non-empty one; else the id of the circuit that feeds it; else
+    its device id. A serial comes first because it survives both a change of
+    device id and a battery fed through the lugs, where no circuit feeds it.
+    Keys are given in device-id order, and a battery whose key another battery
+    already holds, as when two publish one serial, is keyed by its device id
+    instead. `None` on the absent record, on a `battery` that describes several
+    batteries together, and on the flat schema.
+    """
+
+    unit_count: int | None = None
+    """How many physical units stand behind this battery, from the `connection/count` of the connection naming it.
+
+    Read as `SpanPVSnapshot.unit_count` is: where exactly one circuit or lugs
+    device names the battery, its count. `None` where that connection declares
+    no count or has not published it, where no connection or more than one
+    names the battery, on the absent record, on a `battery` that describes
+    several batteries together, and on the flat schema. Never derived from how
+    many batteries the panel publishes, and never defaulted to 1.
+    """
+
+    unit_count_declared: bool | None = None
+    """Whether the one connection naming this battery declares `connection/count`.
+
+    Read as `SpanPVSnapshot.unit_count_declared` is: `True` where it declares
+    one, valued or not; `False` where it declares none or more than one
+    connection names the battery; `None` where no connection names it, on the
+    absent record, on a `battery` that describes several batteries together,
+    and on the flat schema.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -1039,9 +1151,10 @@ class AdoptedDevice:
     better than the silence that ships today.
 
     Extra instances of a *modelled* type are deliberately not adopted. A second
-    BESS is a multiplicity limitation, not an unmodelled device, and adopting it
-    would put a machine-named device card beside a curated one describing the
-    same class of hardware.
+    BESS is modelled, in `SpanPanelSnapshot.batteries`; a second MID is a
+    multiplicity limitation, not an unmodelled device, and adopting it would put
+    a machine-named device card beside a curated one describing the same class
+    of hardware.
     """
 
     device_id: str
@@ -1156,7 +1269,8 @@ class ExtensionSubject:
 
     `pv` is a singleton while the panel publishes one inverter. With more than
     one, each inverter's subject carries its `SpanPVSnapshot.node_id`, the key
-    `snapshot.pv_inverters` uses.
+    `snapshot.pv_inverters` uses. `battery` follows the same rule with
+    `SpanBatterySnapshot.node_id`, the key `snapshot.batteries` uses.
     """
 
 
@@ -1324,6 +1438,15 @@ class SpanPanelSnapshot:
     From the upstream lugs' `connection/overcurrent-protection`; `None` where
     they declare none or have not published it.
     """
+    service_rating_a: int | None = None
+    """The utility service rating (the service size) at the upstream lugs, in amperes. v1.0 only.
+
+    From the upstream lugs' `connection/service-rating`; `None` where they
+    declare none or have not published it. A fact about the installation, not
+    a limit this library judges against: `main_breaker_rating_a` and
+    `upstream_protection_rating_a` stay what the panel publishes for them, and
+    neither falls back to this.
+    """
 
     first_position: int | None = None
     """The panel's first breaker position. v1.0 only.
@@ -1435,6 +1558,17 @@ class SpanPanelSnapshot:
     # Collections
     circuits: dict[str, SpanCircuitSnapshot] = field(default_factory=dict)
     battery: SpanBatterySnapshot = field(default_factory=SpanBatterySnapshot)
+    """The lone battery, or the batteries together; on v1.0, the absent record when the panel declares none.
+
+    With one battery it is that battery, identical to its `batteries` entry. With several it describes them together and
+    identifies none of them, following `pv`: vendor and model where every battery shares one, the sum of their nameplate
+    capacities where every battery publishes one, and their link down if any is reported down, up if every one is reported
+    up, unknown otherwise. Its stored energy is their sum where every battery publishes one, and its state of charge is that
+    sum over the summed nameplate capacity where every battery publishes both and the capacity is above zero; otherwise
+    each is `None`. It never carries a battery's device id, key, serial, part number, firmware, power, communication state,
+    feeding circuit or unit count. With none, v1.0 gives the record marked absent (`present=False`). A consumer that needs
+    one battery reads `batteries`.
+    """
     pv: SpanPVSnapshot = field(default_factory=SpanPVSnapshot)
     """The lone PV inverter, or the inverters together; the empty snapshot when none is commissioned.
 
@@ -1455,6 +1589,26 @@ class SpanPanelSnapshot:
     Empty when no inverter is commissioned, and from an adapter that predates
     the field; a consumer falls back to `pv` in that case. A defaulted snapshot
     field for the reason `adopted_devices` gives.
+    """
+    batteries: dict[str, SpanBatterySnapshot] = field(default_factory=dict)
+    """Every battery the panel declares, keyed by `SpanBatterySnapshot.node_id`, in tree order.
+
+    The key is the battery's serial where it publishes one, else the id of the
+    circuit that feeds it, else its device id; `SpanBatterySnapshot.node_id`
+    gives the whole rule.
+
+    Empty when the panel declares no battery, on the flat schema, which has no
+    battery device to declare, and from an adapter that predates the field; a
+    consumer falls back to `battery` in that case. A defaulted snapshot field
+    for the reason `adopted_devices` gives.
+    """
+    legacy_battery_key: str | None = None
+    """The `batteries` key of the first battery in tree order, the one `battery` described before `batteries` existed.
+
+    The battery a consumer that showed one battery was showing, so that consumer
+    can stay bound to it when the panel publishes more. `None` where the panel
+    declares no battery, on the flat schema, and from an adapter that predates
+    the field.
     """
     evse: dict[str, SpanEvseSnapshot] = field(default_factory=dict)  # keyed by serial (see SpanEvseSnapshot.node_id)
     mid: SpanMidSnapshot | None = None
@@ -1554,7 +1708,54 @@ class SpanPanelSnapshot:
     the lugs as grid; naming the device would invite a second, weaker inference
     about *what* is upstream, which the enclosure-chain case cannot support --
     the feeding device is another panel with its own tree, not a child of this
-    one.
+    one. The lugs do state the feeding device's class themselves, which needs
+    no device on this tree: `lugs_fed_by_device_type` carries that statement
+    beside this answer, never as an input to it.
+    """
+
+    feedthrough_feeds_role: FeedsRole | None = None
+    """What the feedthrough lugs feed, as the downstream lugs' `connection/feeds-role` declares it. v1.0 only.
+
+    `None` where the panel has no downstream lugs, they declare no role or
+    have not published it, or publish a value outside `FEEDS_ROLES`. `UNUSED`
+    is a published answer: the feedthrough was surveyed and nothing is
+    connected to it.
+    """
+    lugs_fed_by_device_type: str | None = None
+    """The class of the device feeding the upstream lugs, e.g. `bess` or `distribution-enclosure`. v1.0 only.
+
+    The upstream lugs' `connection/fed-by-device-type` with the eBus device
+    class prefix `energy.ebus.device.` removed; a type outside that prefix is
+    kept as published. `None` where the lugs declare none or have not
+    published it, or publish it empty. The type is the lugs' own statement,
+    so it names the class of a feeding device that is not on this panel's tree,
+    such as another panel.
+    """
+    data_model_version: str | None = None
+    """The eBus data model version the panel publishes, from its `info/data-model-version`. v1.0 only.
+
+    The same value the client dispatches the panel to its adapter by, as
+    published. `None` where the panel has not published it, and on the flat
+    schema, which declares none.
+    """
+    structure_fingerprint: str | None = None
+    """A digest of the panel's declared structure: which devices its tree holds and what each declares. v1.0 only.
+
+    It changes when a device is added or removed or a device's `$description`
+    is republished with anything but its `version` or device `name` changed,
+    which includes what the device declares and a parent listing its
+    `children` in another order. A value never moves it, and a description
+    republished with only its `version` changed (a timestamp the panel stamps
+    when it generates its descriptions, so at a restart) or its device `name`
+    (a rename, which reaches a consumer through the name itself) leaves it
+    alone. Derived from the descriptions rather than counted, so the
+    same tree gives the same digest after a reconnect or a rebuilt client, and
+    taken only from a tree the adapter holds whole, so it is never the digest
+    of a tree still arriving.
+
+    Opaque: compare it for equality, never parse it. `None` on a snapshot no
+    adapter has filled in: the flat schema's, one from an adapter that
+    predates the field, a snapshot built by hand.
     """
 
 

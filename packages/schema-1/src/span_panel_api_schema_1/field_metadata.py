@@ -42,9 +42,14 @@ from span_panel_api_schema_1.const import (
     NODE_STATUS,
     NODE_SWITCH,
     PROP_ACTIVE_POWER,
+    PROP_COUNT,
+    PROP_DATA_MODEL_VERSION,
     PROP_EXPORTED_ENERGY,
+    PROP_FED_BY_DEVICE_TYPE,
+    PROP_FEEDS_ROLE,
     PROP_IMPORTED_ENERGY,
     PROP_OVERCURRENT_PROTECTION,
+    PROP_SERVICE_RATING,
     TYPE_BESS,
     TYPE_CIRCUIT,
     TYPE_EVSE,
@@ -75,6 +80,9 @@ if TYPE_CHECKING:
 _PROPERTY_FIELD_MAP: tuple[tuple[str, str, str, str], ...] = (
     # --- Panel ---------------------------------------------------------------
     (TYPE_PANEL, NODE_INFO, "firmware-version", "panel.firmware_version"),
+    # The value the client dispatches the panel by, carried on the snapshot as
+    # well. Unitless; the row states its datatype and takes it out of discovery.
+    (TYPE_PANEL, NODE_INFO, PROP_DATA_MODEL_VERSION, "panel.data_model_version"),
     (TYPE_PANEL, NODE_DOOR, "state", "panel.door_state"),
     (TYPE_PANEL, NODE_STATUS, "relay", "panel.main_relay_state"),
     (TYPE_PANEL, NODE_STATUS, "ethernet", "panel.eth0_link"),
@@ -135,8 +143,16 @@ _PROPERTY_FIELD_MAP: tuple[tuple[str, str, str, str], ...] = (
     (TYPE_CIRCUIT, NODE_METER, "exported-energy", "circuit.consumed_energy_wh"),
     (TYPE_CIRCUIT, NODE_BREAKER, "rating", "circuit.breaker_rating_a"),
     (TYPE_CIRCUIT, NODE_BREAKER, "poles", "circuit.is_240v"),
+    (TYPE_CIRCUIT, NODE_BREAKER, "poles", "circuit.poles"),
     (TYPE_CIRCUIT, NODE_BREAKER, "protection-functions", "circuit.protection_functions"),
     (TYPE_CIRCUIT, NODE_INFO, "nominal-voltage", "circuit.nominal_voltage_v"),
+    # The circuit's labels and where it sits. Unitless, like `protection-functions`
+    # above; the row states the datatype a consumer presents each by, and takes the
+    # property out of discovery.
+    (TYPE_CIRCUIT, NODE_INFO, "tags", "circuit.tags"),
+    (TYPE_CIRCUIT, NODE_INFO, "locations", "circuit.locations"),
+    (TYPE_CIRCUIT, NODE_INFO, "dedicated", "circuit.dedicated"),
+    (TYPE_CIRCUIT, NODE_CONNECTION, "connection-point", "circuit.connection_point"),
     # --- Circuit `connection` -> the DER the circuit feeds ---------------------
     # The one place a row's device type and its field path deliberately disagree.
     # v1.0 states the enclosure/DER relationship on the *circuit*, so the panel's
@@ -190,8 +206,15 @@ _OPTIONAL_PROPERTIES: frozenset[str] = frozenset(
         "panel.busbar_current_a",
         "panel.frequency_hz",
         "panel.upstream_protection_rating_a",
+        "panel.service_rating_a",
+        "panel.feedthrough_feeds_role",
+        "panel.lugs_fed_by_device_type",
         "circuit.nominal_voltage_v",
         "circuit.protection_functions",
+        "circuit.tags",
+        "circuit.locations",
+        "circuit.dedicated",
+        "circuit.connection_point",
     }
 )
 """Rows whose property a device may leave out of a node it does declare.
@@ -246,6 +269,9 @@ def build_field_metadata(devices: list[DiscoveredDevice]) -> dict[str, FieldMeta
     metadata.update(_lugs_metadata(devices, upstream=True, fields=_UPSTREAM_LUGS_FIELDS))
     metadata.update(_lugs_metadata(devices, upstream=False, fields=_DOWNSTREAM_LUGS_FIELDS))
     metadata.update(_lugs_metadata(devices, upstream=True, fields=_UPSTREAM_LUGS_CONNECTION_FIELDS, node_id=NODE_CONNECTION))
+    metadata.update(
+        _lugs_metadata(devices, upstream=False, fields=_DOWNSTREAM_LUGS_CONNECTION_FIELDS, node_id=NODE_CONNECTION)
+    )
     metadata.update(_charge_limit_metadata(devices))
     # Namespaced, so a consumer partitions them out before it reads the map as
     # an inventory of produced fields. See `build_discovery`.
@@ -347,11 +373,19 @@ _DOWNSTREAM_LUGS_FIELDS: tuple[tuple[str, str], ...] = (
     (PROP_CURRENT_B, "panel.downstream_l2_current_a"),
 )
 
-# The protection ahead of the upstream lugs, from their `connection` node rather
-# than their meter, and resolved by direction for the same reason.
+# The protection ahead of the upstream lugs, the utility service size and the
+# class of the device that feeds them, from their `connection` node rather than
+# their meter, and resolved by direction for the same reason.
 _UPSTREAM_LUGS_CONNECTION_FIELDS: tuple[tuple[str, str], ...] = (
     (PROP_OVERCURRENT_PROTECTION, "panel.upstream_protection_rating_a"),
+    (PROP_SERVICE_RATING, "panel.service_rating_a"),
+    (PROP_FED_BY_DEVICE_TYPE, "panel.lugs_fed_by_device_type"),
 )
+
+# What the feedthrough feeds, from the downstream lugs' `connection` node. The
+# same property a circuit declares, so it is the direction alone that makes it a
+# panel field rather than a circuit's.
+_DOWNSTREAM_LUGS_CONNECTION_FIELDS: tuple[tuple[str, str], ...] = ((PROP_FEEDS_ROLE, "panel.feedthrough_feeds_role"),)
 
 
 def _lugs_metadata(
@@ -470,6 +504,10 @@ _CONSUMED_WITHOUT_A_ROW: tuple[tuple[str, str, str], ...] = (
     # --- Circuit topology and PCS membership --------------------------------
     (TYPE_CIRCUIT, NODE_CONNECTION, "feeds-device-id"),
     (TYPE_CIRCUIT, NODE_CONNECTION, "feeds-role"),
+    # The units behind the device the connection names, read onto that
+    # device's record (`devices.unit_counts`): a qualifier of the device, not a
+    # reading of the circuit.
+    (TYPE_CIRCUIT, NODE_CONNECTION, PROP_COUNT),
     # Device references, resolved to the circuit ids of the snapshot.
     (TYPE_CIRCUIT, NODE_METER, "shared-with-device-ids"),
     (TYPE_CIRCUIT, NODE_SWITCH, "shared-with-device-ids"),
@@ -477,10 +515,13 @@ _CONSUMED_WITHOUT_A_ROW: tuple[tuple[str, str, str], ...] = (
     (TYPE_CIRCUIT, NODE_PCS, "priority"),
     # --- Lugs direction and the upstream device's link -----------------------
     # `info/direction` decides which lugs device is the main meter and which is
-    # the feedthrough, so it moves ten panel fields without being one.
+    # the feedthrough, so it moves every panel field read from the lugs without
+    # being one.
     (TYPE_LUGS, NODE_CONNECTION, "fed-by-device-id"),
     (TYPE_LUGS, NODE_CONNECTION, "fed-by-device-status"),
     (TYPE_LUGS, NODE_INFO, "direction"),
+    # The units behind the device the lugs name, read as a circuit's is.
+    (TYPE_LUGS, NODE_CONNECTION, PROP_COUNT),
     # --- MID ------------------------------------------------------------------
     # The islanding authority. Every field it feeds is device-card identity or
     # a state string, so the whole device is here rather than in the map.
@@ -509,10 +550,6 @@ naming one spelling here and leaving the other reported as unaddressed.
 """
 
 _CONSUMED_OFF_SNAPSHOT: dict[tuple[str, str, str], str] = {
-    (TYPE_PANEL, NODE_INFO, "data-model-version"): (
-        "tier-1 adapter dispatch (span_panel_api.dispatch) — it chooses which adapter "
-        "parses the tree, so it is consumed before any snapshot exists"
-    ),
     (TYPE_PANEL, NODE_SHED, "asserted-islanding-state"): (
         "tier 1 of resolve_islanding_state (panel.py), which returns a non-NONE "
         "assertion first, and the write target of set_dominant_power_source_target"
@@ -530,7 +567,7 @@ risk of becoming an allowlist. It is held to the opposite assertion instead:
 moment one of these does move a snapshot field, because at that point the route
 is no longer the only thing consuming it and the entry is hiding a real reader.
 
-Three, and each names the code that reads it. The consumer-side mirror is
+Two, and each names the code that reads it. The consumer-side mirror is
 `_INTERNAL_ROUTES` in the integration's `test_declared_but_unread`; they agree
 because they are answering the same question of the same tree, not because
 either copies the other.
@@ -541,7 +578,10 @@ _ADDRESSED: frozenset[tuple[str, str, str]] = (
     | frozenset(
         (TYPE_LUGS, NODE_METER, property_id) for property_id, _ in (*_UPSTREAM_LUGS_FIELDS, *_DOWNSTREAM_LUGS_FIELDS)
     )
-    | frozenset((TYPE_LUGS, NODE_CONNECTION, property_id) for property_id, _ in _UPSTREAM_LUGS_CONNECTION_FIELDS)
+    | frozenset(
+        (TYPE_LUGS, NODE_CONNECTION, property_id)
+        for property_id, _ in (*_UPSTREAM_LUGS_CONNECTION_FIELDS, *_DOWNSTREAM_LUGS_CONNECTION_FIELDS)
+    )
     | frozenset(_CONSUMED_WITHOUT_A_ROW)
     | frozenset(_CONSUMED_OFF_SNAPSHOT)
 )

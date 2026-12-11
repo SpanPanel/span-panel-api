@@ -21,6 +21,7 @@ import pytest
 
 from span_panel_api_schema_1.const import DEVICE_TYPE_PREFIX, NODE_CONNECTION, NODE_METER, TYPE_PANEL
 from span_panel_api_schema_1.field_metadata import (
+    _DOWNSTREAM_LUGS_CONNECTION_FIELDS,
     _DOWNSTREAM_LUGS_FIELDS,
     _PROPERTY_FIELD_MAP,
     _UPSTREAM_LUGS_CONNECTION_FIELDS,
@@ -48,7 +49,6 @@ _PEER_TYPE = (
     "the declared type of the device the record names, which the library reads from that device's own "
     "$description when it sorts the tree"
 )
-_DISPATCH = "chooses which adapter parses the tree, so it is consumed before any snapshot exists"
 
 CELLS = {
     "main32_r202639": _Cell(
@@ -57,8 +57,6 @@ CELLS = {
         deferred=(),
         dropped_with_a_value={
             RowKey("circuit", "connection/feeds-device-type"): _PEER_TYPE,
-            RowKey("lugs-upstream", "connection/fed-by-device-type"): _PEER_TYPE,
-            RowKey("panel", "info/data-model-version"): _DISPATCH,
         },
     ),
     "main32_r202633": _Cell(
@@ -66,10 +64,7 @@ CELLS = {
         sha256="0e92bbdca40f7d8d471e8edbfe2b49f986f2995512025bc67ffb4fcf20f7dd30",
         # The upstream lugs here are fed by another panel, and report that link OK.
         deferred=(RowKey("lugs-upstream", "connection/fed-by-device-status"),),
-        dropped_with_a_value={
-            RowKey("lugs-upstream", "connection/fed-by-device-type"): _PEER_TYPE,
-            RowKey("panel", "info/data-model-version"): _DISPATCH,
-        },
+        dropped_with_a_value={},
     ),
 }
 
@@ -169,6 +164,7 @@ def test_every_mapped_field_has_a_documented_transform() -> None:
         ("lugs-upstream", NODE_METER, _UPSTREAM_LUGS_FIELDS),
         ("lugs-downstream", NODE_METER, _DOWNSTREAM_LUGS_FIELDS),
         ("lugs-upstream", NODE_CONNECTION, _UPSTREAM_LUGS_CONNECTION_FIELDS),
+        ("lugs-downstream", NODE_CONNECTION, _DOWNSTREAM_LUGS_CONNECTION_FIELDS),
     ):
         mapped |= {(RowKey(role, f"{node}/{prop}"), path) for prop, path in lugs_fields}
     missing = sorted((key, path) for key, path in mapped if path not in MAIN32_RULES.transforms.get(key, {}))

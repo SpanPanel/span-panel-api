@@ -162,8 +162,8 @@ schema document and could not answer the question this exists to ask.
 report, and a smaller report looks exactly like a panel with nothing new on it.
 
 `test_schema_one_discovery.py` closes that by experiment: it republishes every property the reference tree declares with a legal different value, rebuilds the snapshot through the real mapper, and asserts both directions — every claimed-read property moves
-a snapshot field, and every reported property moves none. `_CONSUMED_OFF_SNAPSHOT` holds the three declarations consumed by a route no snapshot field can show (tier-1 dispatch, the shadowed islanding tier, the unreached feedthrough branch); each names the
-code that reads it, and each fails the day its property does move a field.
+a snapshot field, and every reported property moves none. `_CONSUMED_OFF_SNAPSHOT` holds the two declarations consumed by a route no snapshot field can show (the shadowed islanding tier, the unreached feedthrough branch); each names the code that reads it,
+and each fails the day its property does move a field.
 
 ### A masked tree for diagnostics
 
@@ -192,8 +192,8 @@ is explicitly vendor-extensible, so that is an expected arrival rather than a hy
 **The unit is a device, never a property.** A new property on a device this adapter already models is a curation task with a short turnaround, and surfacing it automatically would spend a consumer's entity identity permanently on a shape a human would
 likely have chosen differently. An unmodelled _type_ is the opposite case: no curation is coming, so the alternative is silence.
 
-**Extra instances of a modelled type are not adopted.** `TreeRoles` keeps the first BESS and ignores the rest, which is a real gap — but adopting the extra one would stand a machine-named record beside a curated one describing the same hardware. The gap
-stays visible as a gap.
+**Extra instances of a modelled type are not adopted.** `TreeRoles` keeps every BESS, each in `SpanPanelSnapshot.batteries`, but only the first MID, which is a real gap — adopting the extra one would stand a machine-named record beside a curated one
+describing the same hardware. The gap stays visible as a gap.
 
 `MODELLED_TYPES` states the modelled set once, and `tests/test_adoption.py` parametrises over it through `build_snapshot` rather than through the classifier. That is what stops the tuple drifting from the builder: a type dropped from `TreeRoles` while left
 in the tuple would make its devices invisible to both paths at once.

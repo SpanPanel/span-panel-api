@@ -224,6 +224,24 @@ NEW_IN_V1_0: dict[str, str] = {
         "answer and leaves the field `None`; nothing can orphan and no entity changes "
         "meaning. v1.0 is the first schema in which presence is a declaration"
     ),
+    "battery.device_id": (
+        "the battery's v1.0 device id, for addressing. Flat has no battery device, only a "
+        "`bess` node on the panel, so there is no id to carry and nothing can orphan"
+    ),
+    "battery.node_id": (
+        "the battery's key in `batteries`, which flat does not populate: with no battery "
+        "device there is one battery at most, and nothing to key it among. No entity is "
+        "keyed on it on upgrade; the consumer binds its existing battery card to "
+        "`legacy_battery_key`, so nothing can orphan"
+    ),
+    "battery.unit_count_declared": (
+        "whether the connection naming the battery declares `connection/count`. Flat "
+        "declares no connection records at all, so it has nothing to say about units"
+    ),
+    "pv.unit_count_declared": (
+        "whether the connection naming the inverter declares `connection/count`, read as "
+        "the battery's is. Flat's PV type declares no connection record and no count"
+    ),
 }
 """Additions with no flat property to have been re-sourced from.
 

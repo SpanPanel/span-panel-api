@@ -8,9 +8,10 @@ likes, and the type string is what the schema defines.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
-from span_panel_api.models import ExtensionSubject, SpanPanelSnapshot, SpanPVSnapshot
+from span_panel_api.models import ExtensionSubject, SpanBatterySnapshot, SpanPanelSnapshot, SpanPVSnapshot
 from span_panel_api_schema_1.adoption import build_adopted_devices
 from span_panel_api_schema_1.circuits import build_circuit
 from span_panel_api_schema_1.const import (
@@ -32,6 +33,7 @@ from span_panel_api_schema_1.const import (
 )
 from span_panel_api_schema_1.description import declares_class, device_type, node_properties
 from span_panel_api_schema_1.devices import (
+    battery_keys,
     build_battery,
     build_evse,
     build_mid,
@@ -39,6 +41,7 @@ from span_panel_api_schema_1.devices import (
     feed_circuit_ids,
     feed_connection_statuses,
     pv_inverter_key,
+    unit_counts,
 )
 from span_panel_api_schema_1.extension import build_extension_properties
 from span_panel_api_schema_1.field_metadata import addressed_rows
@@ -79,7 +82,9 @@ class TreeRoles:
         self.circuits: list[DiscoveredDevice] = []
         self.lugs: list[DiscoveredDevice] = []
         self.evse: list[DiscoveredDevice] = []
-        self.bess: DiscoveredDevice | None = None
+        # Every battery, in tree order. The first is the one this role kept
+        # when it kept only one, so it is the legacy battery.
+        self.bess: list[DiscoveredDevice] = []
         # Every inverter, in tree order. From r202639 each commissioned inverter
         # is its own device; earlier firmware published one. None of them is
         # primary.
@@ -94,8 +99,8 @@ class TreeRoles:
                 self.lugs.append(device)
             elif declares_class(declared, TYPE_EVSE):
                 self.evse.append(device)
-            elif declares_class(declared, TYPE_BESS) and self.bess is None:
-                self.bess = device
+            elif declares_class(declared, TYPE_BESS):
+                self.bess.append(device)
             elif declares_class(declared, TYPE_PV):
                 self.pvs.append(device)
             elif declares_class(declared, TYPE_MID) and self.mid is None:
@@ -134,8 +139,58 @@ def _pv_for(inverters: Sequence[SpanPVSnapshot]) -> SpanPVSnapshot:
     )
 
 
-def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) -> SpanPanelSnapshot:
-    """Build a full snapshot from the panel and its descendants."""
+def _battery_for(batteries: Sequence[SpanBatterySnapshot]) -> SpanBatterySnapshot:
+    """`SpanPanelSnapshot.battery`: the lone battery, or the batteries together.
+
+    With none, the record marked absent. With several, `battery` identifies
+    none of them -- no key, device id, serial, part number, firmware, power,
+    communication state, feeding circuit or unit count -- and carries what
+    describes them together, under `_pv_for`'s rules: the vendor and model
+    where every battery shares one, the sum of their nameplate capacities where
+    every battery publishes one, and their link as a three-valued AND. Their
+    stored energy is summed under the same all-or-nothing rule, and their state
+    of charge is that sum over the summed nameplate capacity, as a percentage,
+    where every battery publishes both and the capacity is above zero
+    (`capabilities/info.md` states the percentage against the nameplate).
+    Independent of order.
+    """
+    if not batteries:
+        return SpanBatterySnapshot(present=False)
+    if len(batteries) == 1:
+        return batteries[0]
+    vendors = {battery.vendor_name for battery in batteries}
+    models = {battery.model for battery in batteries}
+    nameplates = [battery.nameplate_capacity_kwh for battery in batteries if battery.nameplate_capacity_kwh is not None]
+    energies = [battery.soe_kwh for battery in batteries if battery.soe_kwh is not None]
+    links = [battery.connected for battery in batteries]
+    connected: bool | None = None
+    if any(link is False for link in links):
+        connected = False
+    elif all(link is True for link in links):
+        connected = True
+    nameplate = math.fsum(nameplates) if len(nameplates) == len(batteries) else None
+    stored = math.fsum(energies) if len(energies) == len(batteries) else None
+    return SpanBatterySnapshot(
+        vendor_name=vendors.pop() if len(vendors) == 1 else None,
+        model=models.pop() if len(models) == 1 else None,
+        nameplate_capacity_kwh=nameplate,
+        soe_kwh=stored,
+        soe_percentage=(
+            stored / nameplate * 100.0 if stored is not None and nameplate is not None and nameplate > 0 else None
+        ),
+        connected=connected,
+        present=True,
+    )
+
+
+def build_snapshot(
+    panel: DiscoveredDevice, children: list[DiscoveredDevice], *, structure_fingerprint: str | None = None
+) -> SpanPanelSnapshot:
+    """Build a full snapshot from the panel and its descendants.
+
+    `structure_fingerprint` is carried through as given: the adapter digests
+    the tree when it changes, not once per snapshot (see `fingerprint.py`).
+    """
     roles = TreeRoles(children)
     upstream = find_lugs(roles.lugs, upstream=True)
     downstream = find_lugs(roles.lugs, upstream=False)
@@ -182,6 +237,10 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
 
     # Owners are every device that can claim a DER through a `connection` node.
     owners = [*roles.lugs, *roles.circuits, panel]
+    # How many units stand behind each DER, from the one circuit or lugs
+    # connection that names it. Read once, like `feeds`, and handed to every
+    # battery and inverter.
+    counts = unit_counts(roles.circuits, roles.lugs)
 
     # Grid answers are read from the MID rather than derived, per the recorded
     # decision. `device_types` resolves `grid-forming-entity` to a device class, which
@@ -220,7 +279,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         (device, ExtensionSubject(kind=kind))
         for kind, device in (
             ("panel", panel),
-            ("battery", roles.bess),
+            *((("battery", roles.bess[0]),) if len(roles.bess) == 1 else ()),
             ("mid", roles.mid),
             *((("pv", roles.pvs[0]),) if len(roles.pvs) == 1 else ()),
         )
@@ -235,12 +294,36 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         else []
     )
     pv_inverters = {
-        pv_inverter_key(device, feeds): build_pv(device, feeds, upstream, downstream, feed_statuses=feed_statuses)
+        pv_inverter_key(device, feeds): build_pv(
+            device, feeds, upstream, downstream, feed_statuses=feed_statuses, counts=counts
+        )
         for device in roles.pvs
+    }
+    # Every battery, keyed as `battery_keys` decides. One battery keeps the
+    # singleton `battery` subject it always had; with more than one, each is
+    # its own subject keyed like `batteries`, as the inverters are.
+    keys = battery_keys(roles.bess, feeds)
+    battery_subjects = (
+        [(device, ExtensionSubject(kind="battery", instance_key=keys[device.device_id])) for device in roles.bess]
+        if len(roles.bess) > 1
+        else []
+    )
+    batteries = {
+        keys[device.device_id]: build_battery(
+            device,
+            owners,
+            key=keys[device.device_id],
+            counts=counts,
+            feeds=feeds,
+            feed_statuses=feed_statuses,
+            firmware_version=fields.firmware_version,
+            power_flow_battery=fields.power_flow_battery,
+        )
+        for device in roles.bess
     }
 
     extension_properties = build_extension_properties(
-        [*singleton_subjects, *pv_subjects, *lugs_subjects, *evse_subjects, *circuit_subjects],
+        [*singleton_subjects, *battery_subjects, *pv_subjects, *lugs_subjects, *evse_subjects, *circuit_subjects],
         addressed_rows(children),
     )
 
@@ -250,6 +333,9 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         main_relay_state=fields.main_relay_state,
         instant_grid_power_w=fields.instant_grid_power_w,
         lugs_at_service_entrance=fields.lugs_at_service_entrance,
+        feedthrough_feeds_role=fields.feedthrough_feeds_role,
+        lugs_fed_by_device_type=fields.lugs_fed_by_device_type,
+        data_model_version=fields.data_model_version,
         feedthrough_power_w=fields.feedthrough_power_w,
         main_meter_energy_consumed_wh=fields.main_meter_energy_consumed_wh,
         main_meter_energy_produced_wh=fields.main_meter_energy_produced_wh,
@@ -286,6 +372,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         busbar_current_a=fields.busbar_current_a,
         frequency_hz=fields.frequency_hz,
         upstream_protection_rating_a=fields.upstream_protection_rating_a,
+        service_rating_a=fields.service_rating_a,
         first_position=first_position,
         last_position=last_position,
         publishes_solar_roles=any(
@@ -312,16 +399,13 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         downstream_l1_current_a=fields.downstream_l1_current_a,
         downstream_l2_current_a=fields.downstream_l2_current_a,
         circuits=circuits,
-        battery=build_battery(
-            roles.bess,
-            owners,
-            feeds=feeds,
-            feed_statuses=feed_statuses,
-            firmware_version=fields.firmware_version,
-            power_flow_battery=fields.power_flow_battery,
-        ),
+        battery=_battery_for(list(batteries.values())),
         pv=_pv_for(list(pv_inverters.values())),
         pv_inverters=pv_inverters,
+        batteries=batteries,
+        # The first battery in tree order: the one `TreeRoles.bess` kept when it
+        # kept only one, so a consumer that showed one battery can stay on it.
+        legacy_battery_key=keys[roles.bess[0].device_id] if roles.bess else None,
         mid=build_mid(roles.mid, device_names),
         # Gated on the node being declared, not on any value: every limit this
         # capability publishes is legally `0.0`, so there is no reading that can
@@ -332,6 +416,7 @@ def build_snapshot(panel: DiscoveredDevice, children: list[DiscoveredDevice]) ->
         # `TreeRoles` surfaces here rather than vanishing from both.
         adopted_devices=build_adopted_devices(children),
         extension_properties=extension_properties,
+        structure_fingerprint=structure_fingerprint,
         evse={
             key: build_evse(device, feeds, node_id=key, feed_statuses=feed_statuses)
             for device, key in harmonised_evse_keys(roles.evse).items()

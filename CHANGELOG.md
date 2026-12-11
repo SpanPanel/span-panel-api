@@ -28,8 +28,6 @@ Snapshots carry every battery a panel declares, more of what its circuits and lu
 - **`SpanPanelSnapshot.legacy_battery_key`** is the `batteries` key of the first battery in tree order, the one `SpanPanelSnapshot.battery` described before, so a consumer that showed one battery can stay bound to it when a panel publishes more.
 - **`SpanBatterySnapshot.unit_count` and `SpanPVSnapshot.unit_count`** give how many physical units stand behind a battery or an inverter, from the `connection/count` of the one circuit or lugs connection that names it, `None` where none or more than one
   names it, and never defaulted to 1.
-- **`SpanBatterySnapshot.unit_count_declared` and `SpanPVSnapshot.unit_count_declared`** say whether the one connection that names a battery or an inverter declares a count, so a consumer can tell a count not yet published from one the panel does not
-  declare.
 - **`SpanPanelSnapshot.structure_fingerprint`** is an opaque digest of which devices a panel's tree holds and what each declares, which changes when a device is added or removed or its declarations change, which a value, a description republished with only
   its version or device name changed, or a device's children listed in another order leaves alone, and which is `None` on a flat panel.
 

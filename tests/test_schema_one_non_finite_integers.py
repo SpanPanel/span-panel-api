@@ -129,10 +129,10 @@ def _counted_owner() -> tuple[str, str, str]:
 
 @pytest.mark.parametrize("value", _NON_FINITE)
 def test_a_non_finite_unit_count_reads_none(value: str) -> None:
-    """The count is declared, so the battery still says so; only its value is unreadable."""
+    """The connection still declares its count; only its value is unreadable, so the battery carries none."""
     stem, owner, battery = _counted_owner()
     retained = tree_of(stem)
     retained[owner]["connection/count"] = value
     (record,) = (record for record in snapshot_of(retained).batteries.values() if record.device_id == battery)
 
-    assert (record.unit_count, record.unit_count_declared) == (None, True)
+    assert record.unit_count is None

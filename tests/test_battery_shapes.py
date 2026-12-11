@@ -232,8 +232,7 @@ def test_the_aggregate_has_no_power_key_serial_or_unit_count() -> None:
         aggregate.communication_state,
         aggregate.feed_circuit_id,
         aggregate.unit_count,
-        aggregate.unit_count_declared,
-    ) == (None,) * 10
+    ) == (None,) * 9
     assert aggregate.present is True
 
 
@@ -243,7 +242,7 @@ def test_two_connections_referencing_one_battery_give_no_unit_count() -> None:
 
     snapshot = snapshot_of(with_second_reference(tree_of(stem), battery_id=battery))
 
-    assert (snapshot.battery.unit_count, snapshot.battery.unit_count_declared) == (None, False)
+    assert snapshot.battery.unit_count is None
 
 
 _VENDOR_NODE = "acme-pack"

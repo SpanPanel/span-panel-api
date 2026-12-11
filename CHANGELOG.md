@@ -30,8 +30,8 @@ Snapshots carry every battery a panel declares, more of what its circuits and lu
   names it, and never defaulted to 1.
 - **`SpanBatterySnapshot.unit_count_declared` and `SpanPVSnapshot.unit_count_declared`** say whether the one connection that names a battery or an inverter declares a count, so a consumer can tell a count not yet published from one the panel does not
   declare.
-- **`SpanPanelSnapshot.structure_fingerprint`** is an opaque digest of which devices a panel's tree holds and what each declares, which changes when a device is added or removed or its declarations change, which a value, or a description republished with
-  only its version or device name changed, leaves alone, and which is `None` on a flat panel.
+- **`SpanPanelSnapshot.structure_fingerprint`** is an opaque digest of which devices a panel's tree holds and what each declares, which changes when a device is added or removed or its declarations change, which a value, a description republished with only
+  its version or device name changed, or a device's children listed in another order leaves alone, and which is `None` on a flat panel.
 
 ### Changed
 

@@ -283,17 +283,6 @@ class SpanPVSnapshot:
     inverters the panel publishes, and never defaulted to 1.
     """
 
-    unit_count_declared: bool | None = None
-    """Whether the one connection naming this inverter declares `connection/count`.
-
-    `True` where it declares one, valued or not, and `False` where it declares
-    none, or where more than one connection names the inverter, so that no
-    count can be read. `None` where no connection names the inverter, on a `pv`
-    that describes several inverters together, and on the flat schema. Read
-    from the declaration, not from a value: a count declared and never
-    published is `True` here with `unit_count` `None`.
-    """
-
 
 @dataclass(frozen=True, slots=True)
 class SpanMidSnapshot:
@@ -707,16 +696,6 @@ class SpanBatterySnapshot:
     names the battery, on the absent record, on a `battery` that describes
     several batteries together, and on the flat schema. Never derived from how
     many batteries the panel publishes, and never defaulted to 1.
-    """
-
-    unit_count_declared: bool | None = None
-    """Whether the one connection naming this battery declares `connection/count`.
-
-    Read as `SpanPVSnapshot.unit_count_declared` is: `True` where it declares
-    one, valued or not; `False` where it declares none or more than one
-    connection names the battery; `None` where no connection names it, on the
-    absent record, on a `battery` that describes several batteries together,
-    and on the flat schema.
     """
 
 

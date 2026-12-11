@@ -164,9 +164,9 @@ All panel state is represented as immutable, frozen dataclasses:
   locations, whether it serves a single load, whether the enclosure hosts it or only measures it, the other circuits its meter or relay is shared with, and whether it is a meter outside the panel, which has no breaker space, relay or shed priority and
   reads import-positive.
 - **`SpanBatterySnapshot`**: one BESS. Whether the panel declares one, SoE percentage and kWh, its own meter reading, communication state, link health, the circuit that feeds it, vendor / `model` / `part_number` / serial / version, nameplate capacity, the
-  number of units the connection naming it declares and whether it declares one, its wire `device_id` and its `node_id`, which is its key in `batteries`. `SpanPanelSnapshot.battery` is the lone battery, or describes several together.
-- **`SpanPVSnapshot`**: one PV inverter. Link health, vendor / `model` / serial / version, nameplate capacity (the array's DC size), feeding circuit, relative position, the number of units the connection naming it declares and whether it declares one, its
-  wire `device_id` and its `node_id`, which is its key in `pv_inverters`. `SpanPanelSnapshot.pv` is the lone inverter, or describes several together.
+  number of units the connection naming it declares, its wire `device_id` and its `node_id`, which is its key in `batteries`. `SpanPanelSnapshot.battery` is the lone battery, or describes several together.
+- **`SpanPVSnapshot`**: one PV inverter. Link health, vendor / `model` / serial / version, nameplate capacity (the array's DC size), feeding circuit, relative position, the number of units the connection naming it declares, its wire `device_id` and its
+  `node_id`, which is its key in `pv_inverters`. `SpanPanelSnapshot.pv` is the lone inverter, or describes several together.
 - **`SpanEvseSnapshot`**: one EV charger. `node_id`, feeding circuit, status, lock state, advertised current, link health, vendor / `model` / `part_number` / serial / version, charge-current limit, ceiling, pending target and settability, the effective
   limit it applies, the range it declares for that limit, and where its connector lock is commanded with the values it accepts.
 - **`SpanMidSnapshot`**: the Microgrid Interconnect Device. `node_id`, islanding state, grid state, grid-forming entity and its device name, vendor / `model` / serial / software and hardware version.

@@ -78,9 +78,9 @@ EXPECTED_PUBLIC_API = {
     "ControlInterceptionProtocol",
     "is_discovery_path",
     # Snapshots
-    # Unchanged 2026-12-10: `SpanBatterySnapshot` gains `device_id`, `node_id`,
-    # `unit_count` and `unit_count_declared`, `SpanPVSnapshot` gains the two
-    # unit-count fields, and `SpanPanelSnapshot` gains `batteries` and
+    # Unchanged 2026-12-10: `SpanBatterySnapshot` gains `device_id`, `node_id`
+    # and `unit_count`, `SpanPVSnapshot` gains `unit_count`, and
+    # `SpanPanelSnapshot` gains `batteries` and
     # `legacy_battery_key`. Purely additive -- each defaults to `None` or an
     # empty map, the flat schema populates none of them, and no name is added
     # here.

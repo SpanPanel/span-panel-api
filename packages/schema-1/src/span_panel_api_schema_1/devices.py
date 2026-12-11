@@ -51,7 +51,7 @@ consumer showing both sees one convention after negating either one.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from span_panel_api.models import SpanBatterySnapshot, SpanEvseSnapshot, SpanMidSnapshot, SpanPVSnapshot
 from span_panel_api_schema_1.charge_limit import ChargeLimitProperty, ChargeLimitSurface, IntegerBounds, resolve_charge_limit
@@ -177,16 +177,7 @@ def feed_connection_statuses(circuits: list[DiscoveredDevice]) -> dict[str, str]
     return statuses
 
 
-class DeclaredCount(NamedTuple):
-    """The unit count a device's one naming connection gives, and whether that connection declares one."""
-
-    value: int | None
-    """The connection's `connection/count` as an integer; `None` where it is unpublished or not a finite number."""
-    declared: bool
-    """Whether the connection's description declares `connection/count`, valued or not."""
-
-
-def unit_counts(circuits: Sequence[DiscoveredDevice], lugs: Sequence[DiscoveredDevice]) -> dict[str, DeclaredCount]:
+def unit_counts(circuits: Sequence[DiscoveredDevice], lugs: Sequence[DiscoveredDevice]) -> dict[str, int | None]:
     """The unit count of every device a circuit or lugs connection names, by device id.
 
     Two references name a device: a circuit's `connection/feeds-device-id`, the
@@ -197,11 +188,11 @@ def unit_counts(circuits: Sequence[DiscoveredDevice], lugs: Sequence[DiscoveredD
     but never valued, so they are not read here until a capture values them.
 
     Where exactly one owner names a device, the device takes that owner's
-    `connection/count` and whether the owner declares one. Where two or more
-    do, it takes no count and `declared=False`: the specification
+    `connection/count` as an integer, `None` where it is unpublished or not a
+    finite number. Where two or more do, it takes `None`: the specification
     (`capabilities/connection.md`) sums flow across the connection points of
     one device, never counts, so no count can be read for it. A device no owner
-    names is absent, which leaves both of its record's fields `None`.
+    names is absent, which leaves its record's `unit_count` `None` as well.
 
     Never derived from how many devices of a type the tree holds, and never
     defaulted to 1. Scanned once per snapshot.
@@ -214,23 +205,14 @@ def unit_counts(circuits: Sequence[DiscoveredDevice], lugs: Sequence[DiscoveredD
     for owner, prop in references:
         if device_id := text(owner, NODE_CONNECTION, prop):
             naming.setdefault(device_id, []).append(owner)
-    counts: dict[str, DeclaredCount] = {}
+    counts: dict[str, int | None] = {}
     for device_id, named_by in naming.items():
         if len(named_by) == 1:
             (owner,) = named_by
-            counts[device_id] = DeclaredCount(
-                value=integer(owner, NODE_CONNECTION, PROP_COUNT),
-                declared=PROP_COUNT in node_properties(owner, NODE_CONNECTION),
-            )
+            counts[device_id] = integer(owner, NODE_CONNECTION, PROP_COUNT)
         else:
-            counts[device_id] = DeclaredCount(value=None, declared=False)
+            counts[device_id] = None
     return counts
-
-
-def _unit_count(device_id: str, counts: Mapping[str, DeclaredCount]) -> tuple[int | None, bool | None]:
-    """A record's `(unit_count, unit_count_declared)`: both `None` where no connection names the device."""
-    count = counts.get(device_id)
-    return (None, None) if count is None else (count.value, count.declared)
 
 
 def battery_keys(bess: Sequence[DiscoveredDevice], feeds: Mapping[str, str]) -> dict[str, str]:
@@ -329,7 +311,7 @@ def build_battery(
     owners: list[DiscoveredDevice],
     *,
     key: str,
-    counts: Mapping[str, DeclaredCount],
+    counts: Mapping[str, int | None],
     feeds: Mapping[str, str] | None = None,
     feed_statuses: Mapping[str, str] | None = None,
     firmware_version: str | None = None,
@@ -352,7 +334,6 @@ def build_battery(
     `feeds` and `feed_statuses` (``feed_circuit_ids`` and
     ``feed_connection_statuses``), as it is for an inverter or a charger.
     """
-    unit_count, unit_count_declared = _unit_count(bess.device_id, counts)
     feed_circuit_id = (feeds or {}).get(bess.device_id)
     status = connection_status_for(bess.device_id, owners)
     if status is None:
@@ -386,8 +367,7 @@ def build_battery(
         feed_circuit_id=feed_circuit_id,
         device_id=bess.device_id,
         node_id=key,
-        unit_count=unit_count,
-        unit_count_declared=unit_count_declared,
+        unit_count=counts.get(bess.device_id),
     )
 
 
@@ -409,7 +389,7 @@ def build_pv(
     downstream_lugs: DiscoveredDevice | None = None,
     *,
     feed_statuses: dict[str, str],
-    counts: Mapping[str, DeclaredCount],
+    counts: Mapping[str, int | None],
 ) -> SpanPVSnapshot:
     """Build one inverter's PV snapshot. An uncommissioned panel yields the empty one.
 
@@ -419,8 +399,6 @@ def build_pv(
     """
     if pv is None:
         return SpanPVSnapshot()
-
-    unit_count, unit_count_declared = _unit_count(pv.device_id, counts)
 
     return SpanPVSnapshot(
         connected=_connected(feed_statuses.get(pv.device_id)),
@@ -436,8 +414,7 @@ def build_pv(
         # own replacement rule. `None` where no owner references the DER, because the
         # integration gates whether a control entity exists on this value.
         relative_position=resolve_relative_position(pv.device_id, feeds, upstream_lugs, downstream_lugs),
-        unit_count=unit_count,
-        unit_count_declared=unit_count_declared,
+        unit_count=counts.get(pv.device_id),
     )
 
 

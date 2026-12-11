@@ -28,12 +28,11 @@ Requires `span-panel-api` **3.10.0 or newer**, whose models define `ConnectionPo
 - **Each battery carries its device id and its `batteries` key** (`device_id`, `node_id`).
 - **The snapshot names the battery that `battery` described before `batteries` existed** (`legacy_battery_key`), the first in tree order.
 - **Batteries and PV inverters report how many units stand behind them** (`unit_count`), from the `connection/count` of the one circuit or lugs connection that names them.
-- **Batteries and PV inverters report whether the one connection that names them declares a count** (`unit_count_declared`).
 - **Each battery's extension properties are filed under that battery when the panel declares more than one**, with its `batteries` key as the `instance_key`, as each inverter's are.
 - **The snapshot carries a structure fingerprint** (`structure_fingerprint`), digested from the devices' `$description`s once after each change to the tree rather than once per snapshot, with each device's `children` digested as a set, so a panel that
   lists them in another order leaves it unchanged.
-- **`devices.unit_counts` gives the declared unit count of every device a connection names, each a `devices.DeclaredCount`, `devices.battery_keys` the key of every battery, `fingerprint.structure_fingerprint` the digest of a device tree, `panel.whole` a
-  parsed number as the integer it truncates to and `panel.feeds_role` a device's declared feeds role**, and `snapshot.build_snapshot()` takes an optional keyword-only `structure_fingerprint` that it carries onto the snapshot.
+- **`devices.unit_counts` gives the declared unit count of every device a connection names, `devices.battery_keys` the key of every battery, `fingerprint.structure_fingerprint` the digest of a device tree, `panel.whole` a parsed number as the integer it
+  truncates to and `panel.feeds_role` a device's declared feeds role**, and `snapshot.build_snapshot()` takes an optional keyword-only `structure_fingerprint` that it carries onto the snapshot.
 
 ### Changed
 

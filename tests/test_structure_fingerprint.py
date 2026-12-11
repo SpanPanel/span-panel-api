@@ -15,7 +15,7 @@ capture, device id or value.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import math
 from typing import TYPE_CHECKING
 
@@ -47,6 +47,8 @@ _SECOND = "zz-second-battery"
 """A device id after any capture's battery id."""
 _ADDED_PROPERTY = "synthetic-added"
 """A property id no capture declares."""
+_UNDESCRIBED_CHILD = "zz-undescribed-child"
+"""A device id no capture declares, named as a child by a parent and never described."""
 
 _WITH_BATTERY = tuple(
     stem
@@ -78,6 +80,30 @@ def _later_version(description: dict[str, object]) -> None:
 
 def _renamed(description: dict[str, object]) -> None:
     description["name"] = f"{description['name']} (renamed)"
+
+
+def _declared_children(description: dict[str, object]) -> list[object]:
+    children = description["children"]
+    assert isinstance(children, list) and len(set(children)) > 1, "precondition: the description declares two children"
+    return list(children)
+
+
+def _children_reversed(description: dict[str, object]) -> None:
+    description["children"] = list(reversed(_declared_children(description)))
+
+
+def _first_child_dropped(description: dict[str, object]) -> None:
+    description["children"] = _declared_children(description)[1:]
+
+
+def _child_added(description: dict[str, object]) -> None:
+    children = _declared_children(description)
+    assert _UNDESCRIBED_CHILD not in children
+    description["children"] = [*children, _UNDESCRIBED_CHILD]
+
+
+def _non_id_child_added(description: dict[str, object]) -> None:
+    description["children"] = [*_declared_children(description), 0]
 
 
 def _gains_a_property(description: dict[str, object]) -> None:
@@ -186,6 +212,42 @@ def test_a_renamed_device_leaves_the_fingerprint_alone(stem: str) -> None:
 
     assert _fingerprint(adapter) == before
     assert snapshot_of(renamed).structure_fingerprint == before
+
+
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_reordered_children_leave_the_fingerprint_alone(stem: str) -> None:
+    # Homie's `children` lists child device ids in an order that carries no
+    # meaning, so a panel that republishes them in another order declares the
+    # same tree.
+    adapter = capture_adapter(stem)
+    before = _fingerprint(adapter)
+    reordered = with_description_edited(tree_of(stem), _root(stem), _children_reversed)
+
+    deliver(adapter, reordered, _root(stem))
+
+    assert _fingerprint(adapter) == before
+    assert snapshot_of(reordered).structure_fingerprint == before
+
+
+@pytest.mark.parametrize("edit", [_first_child_dropped, _child_added], ids=["dropped", "added"])
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_a_changed_children_list_changes_the_fingerprint(stem: str, edit: Callable[[dict[str, object]], None]) -> None:
+    # Only the root's list changes: the same devices are digested either way,
+    # so what moves the digest is the list's membership alone.
+    tree = tree_of(stem)
+    changed = with_description_edited(tree, _root(stem), edit)
+
+    assert structure_fingerprint(devices_from_tree(changed)) != structure_fingerprint(devices_from_tree(tree))
+
+
+@pytest.mark.parametrize("stem", CAPTURES)
+def test_a_children_list_holding_a_non_id_is_digested_as_published(stem: str) -> None:
+    # A list that is not all device ids is not read as a set: it is digested
+    # in the order the panel published it.
+    malformed = with_description_edited(tree_of(stem), _root(stem), _non_id_child_added)
+    reordered = with_description_edited(malformed, _root(stem), _children_reversed)
+
+    assert structure_fingerprint(devices_from_tree(reordered)) != structure_fingerprint(devices_from_tree(malformed))
 
 
 @pytest.mark.parametrize("stem", _WITH_BATTERY)

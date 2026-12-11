@@ -181,7 +181,7 @@ class DeclaredCount(NamedTuple):
     """The unit count a device's one naming connection gives, and whether that connection declares one."""
 
     value: int | None
-    """The connection's `connection/count` as an integer; `None` where it is unpublished or not a number."""
+    """The connection's `connection/count` as an integer; `None` where it is unpublished or not a finite number."""
     declared: bool
     """Whether the connection's description declares `connection/count`, valued or not."""
 
@@ -526,7 +526,7 @@ def _limit_target(evse: DiscoveredDevice, surface: ChargeLimitSurface | None) ->
     Parsed to `int` rather than passed through as the string the circuit targets
     carry, because this one is compared against a number: a consumer showing
     "pending 24 A" beside a reading of 32 has to know both are amps. A `$target`
-    that is not a number is not a pending amperage, so it reads as no pending
+    that is not a finite number is not a pending amperage, so it reads as no pending
     command rather than as a value the caller has to re-parse.
     """
     if surface is None or surface.limit is None:

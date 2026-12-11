@@ -9,12 +9,51 @@ number. A release here means this parser changed, never that the panel did.
 
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the last public release, never against the beta before it.
 
-## [Unreleased]
+## [1.6.0]
+
+Requires `span-panel-api` **3.10.0 or newer**, whose models define `ConnectionPoint` and whose snapshots carry the fields this parser now fills.
+
+### Added
+
+- **Circuits report their breaker's pole count** (`poles`), from `breaker/poles`.
+- **Circuits report the kinds of load they serve** (`tags`), from the comma-separated `info/tags`.
+- **Circuits report where in the home they serve** (`locations`), from the comma-separated `info/locations`.
+- **Circuits report whether they were commissioned as serving a single load** (`dedicated`), from `info/dedicated`.
+- **Circuits report whether the enclosure hosts them or only meters them** (`connection_point`), from `connection/connection-point`.
+- **The snapshot reports the utility service rating at the upstream lugs** (`service_rating_a`), from their `connection/service-rating`.
+- **The snapshot reports what the feedthrough lugs declare they feed** (`feedthrough_feeds_role`), from the downstream lugs' `connection/feeds-role`.
+- **The snapshot reports the class of the device feeding the upstream lugs** (`lugs_fed_by_device_type`), from their `connection/fed-by-device-type` without the `energy.ebus.device.` prefix.
+- **The snapshot reports the panel's data model version** (`data_model_version`), from its `info/data-model-version`.
+- **Every battery the panel declares is read, not only the first**, each landing in `batteries` keyed by its serial number, else its feeding circuit, else its device id.
+- **Each battery carries its device id and its `batteries` key** (`device_id`, `node_id`).
+- **The snapshot names the battery that `battery` described before `batteries` existed** (`legacy_battery_key`), the first in tree order.
+- **Batteries and PV inverters report how many units stand behind them** (`unit_count`), from the `connection/count` of the one circuit or lugs connection that names them.
+- **Batteries and PV inverters report whether the one connection that names them declares a count** (`unit_count_declared`).
+- **Each battery's extension properties are filed under that battery when the panel declares more than one**, with its `batteries` key as the `instance_key`, as each inverter's are.
+- **The snapshot carries a structure fingerprint** (`structure_fingerprint`), digested from the devices' `$description`s once after each change to the tree rather than once per snapshot.
+- **`devices.unit_counts` gives the declared unit count of every device a connection names, each a `devices.DeclaredCount`, `devices.battery_keys` the key of every battery, `fingerprint.structure_fingerprint` the digest of a device tree, `panel.whole` a
+  parsed number as the integer it truncates to and `panel.feeds_role` a device's declared feeds role**, and `snapshot.build_snapshot()` takes an optional keyword-only `structure_fingerprint` that it carries onto the snapshot.
 
 ### Changed
 
+- **BREAKING FOR CONSUMERS: `TreeRoles.bess` lists every battery in tree order**, where it held the first battery or `None`.
+- **BREAKING FOR CONSUMERS: `devices.build_battery` takes one battery, never `None`, with keyword-only `key` and `counts` it requires, and `devices.build_pv` requires a keyword-only `counts`**, because the snapshot now gives the absent battery record
+  itself.
 - The shipped reference tree is recaptured with `ebus-panel-sim` 0.11.0, which publishes readings in the panel's number forms, nets each lug leg's current by the panel's row layout, reads `200.0` for an unset requested import limit and publishes the
   off-grid import limit only where a panel commissions it, as the reference panel now does.
+- **`battery` describes the batteries together when a panel declares more than one**, with their shared vendor and model, their summed nameplate capacity and stored energy, a state of charge from those sums and a link that is down if any is down, rather
+  than the first in the device tree.
+- **`circuit_nodes_missing_names()` reports a battery whose declared serial number has not arrived, for at most the grace it gives an inverter's feed**, so a battery's `batteries` key does not change just after connecting.
+- **`build_field_metadata()` no longer lists as discovered the properties this parser now reads**: a circuit's `info/tags`, `info/locations`, `info/dedicated`, `connection/connection-point` and `connection/count`, and the lugs' `connection/service-rating`,
+  `connection/fed-by-device-type`, `connection/feeds-role` and `connection/count`.
+
+### Fixed
+
+- **A charger that declares a charge-current ceiling refuses every charge-current limit while that ceiling is unpublished or not a finite number**, where such a ceiling bounded no write.
+- **An integer property published as `nan`, `inf` or `-inf` reads as `None`**, where the main breaker rating, the upstream protection rating, a circuit's PCS priority, the shed-forecast fields and a charger's charge-current limit and ceiling could stop the
+  snapshot from being built, as a charger's pending target published as `inf` or `-inf` could.
+- **A circuit whose pole count is published as `nan`, `inf` or `-inf` reports `is_240v` as `None`**, where it read `False` or `True`.
+- **A circuit that publishes `pcs/managed` as anything other than `true` or `false` reports `pcs_managed` as `None`**, where it read `False`.
 
 ## [1.5.0]
 

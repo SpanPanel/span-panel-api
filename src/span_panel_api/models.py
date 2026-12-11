@@ -64,9 +64,10 @@ class SpanCircuitSnapshot:
     is_never_backup: bool  # v1: Circuit.isNeverBackup | v2: circuit/never-backup
     device_type: str = "circuit"  # "circuit" | "pv" | "evse"
     relative_position: str = ""  # PV/EVSE: "IN_PANEL" | "UPSTREAM" | "DOWNSTREAM"
-    # From the breaker's pole count. `None` where the circuit publishes no pole
-    # count: a meter outside the panel has no breaker, and a breaker whose count
-    # has not arrived has not said.
+    # From the breaker's pole count, the same count as `poles`. `None` where the
+    # circuit publishes no pole count or one that is not a finite number: a meter
+    # outside the panel has no breaker, and a breaker whose count has not
+    # arrived has not said.
     is_240v: bool | None = False
     current_a: float | None = None
     breaker_rating_a: float | None = None
@@ -156,7 +157,7 @@ class SpanCircuitSnapshot:
     """The number of poles of the circuit's breaker, from `breaker/poles`.
 
     `None` where the circuit declares no pole count, has not published it, or
-    publishes one that is not a number: a meter outside the panel has no
+    publishes one that is not a finite number: a meter outside the panel has no
     breaker. `is_240v` is read from the same count. The flat schema publishes
     no count.
     """
@@ -1741,11 +1742,13 @@ class SpanPanelSnapshot:
     """A digest of the panel's declared structure: which devices its tree holds and what each declares. v1.0 only.
 
     It changes when a device is added or removed or a device's `$description`
-    changes what it declares, and at no other time. A value never moves it,
-    and neither does a description republished with only its `version` changed
-    (a timestamp the panel stamps when it generates its descriptions, so at a
-    restart) or its device `name` (a rename, which reaches a consumer through
-    the name itself). Derived from the descriptions rather than counted, so the
+    is republished with anything but its `version` or device `name` changed,
+    which includes what the device declares and a parent listing its
+    `children` in another order. A value never moves it, and a description
+    republished with only its `version` changed (a timestamp the panel stamps
+    when it generates its descriptions, so at a restart) or its device `name`
+    (a rename, which reaches a consumer through the name itself) leaves it
+    alone. Derived from the descriptions rather than counted, so the
     same tree gives the same digest after a reconnect or a rebuilt client, and
     taken only from a tree the adapter holds whole, so it is never the digest
     of a tree still arriving.

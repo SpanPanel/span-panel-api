@@ -1,7 +1,7 @@
 """The structure fingerprint: a digest of which devices a tree holds and what each declares.
 
 Read by a consumer that rebuilds itself when the panel's declared structure
-changes, so it has to move with every structural change and with nothing else.
+changes, so it has to move with every structural change and never with a value.
 Two parts of a `$description` change without the structure changing, and are
 left out:
 

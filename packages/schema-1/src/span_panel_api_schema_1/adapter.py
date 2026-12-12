@@ -420,7 +420,9 @@ class SchemaOneAdapter:
         unplaced (no circuit feeds it and no lugs device names it as its
         source), which is the one case its value could still change a key.
         A battery's declared serial is waited on for the same reason: it is the
-        battery's `batteries` key.
+        battery's `batteries` key. So is a charger's: it is the charger's `evse`
+        key (`harmonised_evse_keys`), and one built before it arrives is keyed by
+        its device id instead.
 
         The panel itself is reported while a declared BESS waits on the
         panel's declared firmware version, which decides the BESS meter's frame.
@@ -433,8 +435,9 @@ class SchemaOneAdapter:
         after the grace is taken as absent and reported once per device at
         INFO, rather than the transport warning after the full name timeout.
         An inverter whose feed was taken as absent is keyed by its device id,
-        and a battery whose serial was, by its feeding circuit or device id; a
-        model fills device metadata only, so one that lands later moves nothing.
+        a battery whose serial was, by its feeding circuit or device id, and a
+        charger whose serial was, by its device id; a model fills device
+        metadata only, so one that lands later moves nothing.
         Each device's grace starts when it is first waited on alone and restarts
         whenever a name or firmware version is missing again, so a device that
         appears after another's grace has run gets a whole grace of its own.
@@ -452,14 +455,14 @@ class SchemaOneAdapter:
             for device in ders
             if PROP_MODEL in device.get_node_properties(NODE_INFO) and device.get_property(NODE_INFO, PROP_MODEL) is None
         }
-        # A battery's serial is its `batteries` key, so it is waited on as an
-        # inverter's feed is: a key that moved after the first snapshot would
-        # move what a consumer bound to it.
-        for battery in roles.bess:
-            if PROP_SERIAL_NUMBER in battery.get_node_properties(NODE_INFO) and (
-                battery.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
+        # A battery's serial is its `batteries` key and a charger's its `evse`
+        # key, so each is waited on as an inverter's feed is: a key that moved
+        # after the first snapshot would move what a consumer bound to it.
+        for keyed_by_serial in (*roles.bess, *roles.evse):
+            if PROP_SERIAL_NUMBER in keyed_by_serial.get_node_properties(NODE_INFO) and (
+                keyed_by_serial.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
             ):
-                graced.setdefault(battery.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
+                graced.setdefault(keyed_by_serial.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
         graced.update(
             (circuit_id, f"{NODE_CONNECTION}/{PROP_FEEDS_DEVICE_ID}")
             for circuit_id in _unvalued_feeds_for_unplaced_pvs(roles)

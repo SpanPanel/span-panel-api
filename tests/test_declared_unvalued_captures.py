@@ -27,8 +27,10 @@ from reference_payloads.captures import (
 from span_panel_api_schema_1.adapter import FEED_GRACE_S
 
 _BATTERY_TYPE = "energy.ebus.device.bess"
+_CHARGER_TYPE = "energy.ebus.device.evse"
 _LUGS_TYPE = "energy.ebus.device.lugs"
-_DER_TYPES = frozenset({_BATTERY_TYPE, "energy.ebus.device.pv", "energy.ebus.device.evse"})
+_DER_TYPES = frozenset({_BATTERY_TYPE, "energy.ebus.device.pv", _CHARGER_TYPE})
+_KEYED_BY_SERIAL = frozenset({_BATTERY_TYPE, _CHARGER_TYPE})
 
 _MODEL = "info/model"
 _SERIAL = "info/serial-number"
@@ -53,12 +55,32 @@ def _unvalued_models(tree: CaptureTree) -> tuple[str, ...]:
 
 
 def _unvalued_serials(tree: CaptureTree) -> tuple[str, ...]:
-    """Batteries that declare a serial and publish none: their key is still to come."""
+    """Batteries and chargers that declare a serial and publish none: their key is still to come."""
     return tuple(
-        battery_id
-        for battery_id in _batteries(tree)
-        if tree.declares(battery_id, _SERIAL) and tree.value(battery_id, _SERIAL) is None
+        device_id
+        for device_id in tree.devices
+        if tree.device_type(device_id) in _KEYED_BY_SERIAL
+        and tree.declares(device_id, _SERIAL)
+        and tree.value(device_id, _SERIAL) is None
     )
+
+
+def test_every_captured_charger_publishes_the_serial_it_declares() -> None:
+    """So the charger serial wait costs a real panel nothing: no capture's charger leaves it to the grace.
+
+    Every charger in the captures declares `info/serial-number`, and every one values it.
+    """
+    chargers = [
+        (stem, device_id)
+        for stem in CAPTURES
+        for device_id in capture_tree(stem).devices
+        if capture_tree(stem).device_type(device_id) == _CHARGER_TYPE
+    ]
+    assert chargers, "precondition: the captures hold chargers"
+    for stem, device_id in chargers:
+        tree = capture_tree(stem)
+        assert tree.declares(device_id, _SERIAL), (stem, device_id)
+        assert tree.value(device_id, _SERIAL), (stem, device_id)
 
 
 def _upstream_lugs(tree: CaptureTree) -> str | None:
@@ -99,7 +121,7 @@ def test_the_captures_hold_a_battery_that_has_not_reported() -> None:
 def _graced(tree: CaptureTree) -> dict[str, str]:
     """Device id -> the declared, unvalued `node/property` the adapter waits on for the grace only.
 
-    A DER's model, a battery's serial, and the feed of a circuit while some
+    A DER's model, a battery's or charger's serial, and the feed of a circuit while some
     inverter is unplaced. A battery missing both is reported for its model.
     Exact, so a capture whose batteries publish their serials waits on none.
     """

@@ -186,6 +186,8 @@ class SchemaOneAdapter:
         # The structure fingerprint as last digested, or None once the tree
         # has changed since: the dirty flag `_tree_changed` sets.
         self._structure_fingerprint: str | None = None
+        # Moved by `_tree_changed`, once per tree event; see `structural_generation`.
+        self._structural_generation = 0
         self._controller.set_on_property_changed_callback(self._on_property_changed)
         # Every event that can change what `is_ready()` answers, and every one
         # that can change the declared structure; see there and `_tree_changed`.
@@ -300,6 +302,26 @@ class SchemaOneAdapter:
         if self._ready is None:
             self._ready = self._tree_ready()
         return self._ready
+
+    def structural_generation(self) -> int:
+        """How many tree events the Controller has reported to this adapter.
+
+        The events `_tree_changed` receives: a device's first `$state`, a change
+        of state (the SDK reports none for a `$state` repeating the one it
+        holds), a removal, and a `$description`. Property values, the root's
+        `info/model` among them, are not counted, although the model can move
+        `is_ready()`: a value is a label, which `circuit_nodes_missing_names`
+        waits for, not a change of shape.
+
+        The Controller reports events for every child device it sees, whichever
+        root it belongs to, so on a broker shared by several panels another
+        panel's announcement moves this count too. Only an emulator shares a
+        broker that way (a real panel runs its own), and the cost is bounded: a
+        neighbour starting during this panel's wait restarts its quiet window
+        for the length of that announcement, inside the transport's settle
+        timeout, which no event extends.
+        """
+        return self._structural_generation
 
     def _tree_ready(self) -> bool:
         """What `is_ready()` answers, worked out from the tree as it stands."""
@@ -843,6 +865,10 @@ class SchemaOneAdapter:
         drops when a parent stops declaring it. A device first discovered, or
         changing state, changes no declaration, so the digest that follows
         finds the structure it found before.
+
+        All four move `structural_generation`: each can change what `is_ready()`
+        answers, which is what the transport's quiet window watches.
         """
         self._ready = None
         self._structure_fingerprint = None
+        self._structural_generation += 1

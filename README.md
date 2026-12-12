@@ -103,15 +103,19 @@ The MQTT transport is designed around the Home Assistant core async pattern — 
 
 This means the library can be dropped into any asyncio application — including Home Assistant — without spawning threads or requiring thread-safe wrappers.
 
-### Circuit Name Synchronization
+### Readiness Gate
 
-Circuit names arrive as MQTT retained messages that may land after the Homie device transitions to `$state=ready`. The client handles this with a bounded wait during `connect()`:
+A tree that has reached `$state=ready` is not yet one to hand out. Its labels — circuit names, DER models, a battery's serial, an inverter's feed — arrive as retained messages that may land after it is complete, and a panel announcing its tree live is
+complete at every step on the way to its last, starting with a root that declares nothing. Every tree goes through one bounded wait, during `connect()` and after a bridge rebuild alike:
 
-1. After the device reaches ready state, the client polls the resolved adapter's `circuit_nodes_missing_names()` every 250ms — a `SchemaAdapter` member, so each parser answers it in its own terms.
-2. As retained name properties arrive, the consumer stores them. Once all circuit-type nodes have a name, the wait returns immediately.
-3. If names have not all arrived within 10 seconds, the timeout expires (non-fatal) and the client proceeds — circuits without names will use fallback identifiers.
+1. After the device reaches ready state, the client polls the resolved adapter every 250ms. Both questions are `SchemaAdapter` members, so the parser answers them in its own terms: `circuit_nodes_missing_names()`, what is still to arrive, and
+   `structural_generation()`, a count that moves on every `$state` change, `$description`, and device discovered or removed.
+2. The wait ends once nothing is missing, the count has not moved for half a second (confirmed by a second poll), and the tree is still ready. A structural event restarts the half second.
+3. A declared inverter feed, DER model or battery serial that has not arrived two seconds after every circuit name and firmware version is taken as absent.
+4. If the tree has not settled within 10 seconds of its ready edge, the wait ends anyway (non-fatal). A tree that is ready then is served as it is, and circuits without names use fallback identifiers. A tree that is not ready then is not served until its
+   next ready edge, which starts a fresh wait, so a partial tree is never let through unchecked.
 
-This ensures that the first `get_snapshot()` after connect returns human-readable circuit names in the common case, while never blocking indefinitely on a missing retained message.
+This ensures that the first `get_snapshot()` after connect, and the first snapshot dispatched after a rebuild, is of the whole tree with its labels in the common case, while never blocking indefinitely on a missing retained message.
 
 ### Protocols
 

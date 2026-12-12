@@ -55,7 +55,8 @@ class _FakeAdapter:
     Only the methods SpanMqttClient actually calls on the adapter are
     implemented: is_ready() and build_snapshot() for liveness/dispatch
     tests, topics_to_subscribe() so a handler that wrongly subscribed would
-    have topics to subscribe with.
+    have topics to subscribe with, and the two the readiness gate asks --
+    nothing missing, and a tree that never changes.
     """
 
     def __init__(self, ready: bool = True, snapshot: SpanPanelSnapshot | None = None) -> None:
@@ -75,6 +76,9 @@ class _FakeAdapter:
 
     def circuit_nodes_missing_names(self) -> list[str]:
         return []
+
+    def structural_generation(self) -> int:
+        return 0
 
 
 class TestRegisterConnectionCallback:

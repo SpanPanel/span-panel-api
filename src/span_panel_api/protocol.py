@@ -255,6 +255,32 @@ class SchemaAdapter(Protocol):
 
     def circuit_nodes_missing_names(self) -> list[str]: ...
 
+    def structural_generation(self) -> int:
+        """A count that moves on every structural event the adapter has handled.
+
+        A structural event is one that can change the tree's shape or its
+        readiness: a device's `$state` changing, a `$description` arriving, a
+        device discovered or removed. A property value is not one. Only a change
+        in the number means anything, never the number itself, and it is
+        comparable only with an earlier answer from the same instance.
+
+        The transport's readiness gate waits on it. `is_ready()` answers whether
+        the tree is complete at this instant, and a producer that announces its
+        tree incrementally on a live connection (ebus-sdk cycles a parent through
+        `init`, a `$description` and `ready` once per child it adds) is complete
+        at many instants on the way to its final tree, the first of them with no
+        child at all. The gate therefore opens only once this number has held
+        still for a quiet window, judged on the transport's own clock, so the
+        adapter needs no clock to answer.
+
+        A member of this protocol rather than of an optional one, unlike
+        `TreeExportingAdapter`: an adapter that could not answer would reopen the
+        gate on the first complete instant, so a bootstrap that needs this has to
+        refuse an adapter without it at discovery, where the remedy -- upgrade
+        both packages together -- can still be named. The member is additive,
+        so `ADAPTER_CONTRACT_VERSION` does not move.
+        """
+
     def find_node_by_type(self, type_str: str) -> str | None: ...
 
     def set_circuit_relay_target(self, circuit_id: str) -> ControlTarget | None:

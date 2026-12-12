@@ -16,7 +16,6 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _REFERENCE_CAPTURES = {
-    "span-panel-api-schema-0": "homie_schema.json",
     "span-panel-api-schema-1": "parent_child_tree.json",
 }
 """The capture each adapter distribution ships, under `<package>/reference/`.

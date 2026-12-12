@@ -29,6 +29,7 @@ from ..exceptions import (
     SpanPanelAdapterMissingError,
     SpanPanelConnectionError,
     SpanPanelError,
+    SpanPanelFlatSchemaUnsupportedError,
     SpanPanelSchemaVersionError,
     SpanPanelServerError,
     SpanPanelStaleDataError,
@@ -353,6 +354,7 @@ class SpanMqttClient:
 
         Raises:
             SpanPanelSchemaVersionError: The version reads as no schema major.
+            SpanPanelFlatSchemaUnsupportedError: The version is absent: flat firmware.
             SpanPanelAdapterMissingError: Nothing registers the key it selects.
             SpanPanelAdapterIncompatibleError: Something does, and cannot be driven.
         """
@@ -400,6 +402,8 @@ class SpanMqttClient:
         Raises:
             SpanPanelSchemaVersionError: The panel reports a data-model-version
                 whose schema major cannot be determined.
+            SpanPanelFlatSchemaUnsupportedError: No adapter_factory was supplied
+                and the panel runs flat-schema firmware.
             SpanPanelAdapterMissingError: No adapter_factory was supplied and no
                 installed package registers the key this panel needs.
             ValueError: The parser names a topic that is not a valid MQTT
@@ -502,9 +506,9 @@ class SpanMqttClient:
     def masked_tree(self) -> MaskedTree | None:
         """The panel's device tree with serials, device ids and site details masked.
 
-        Computed from the adapter's current view at call time. None on a flat
-        panel, whose adapter does not export a tree, and before the root device
-        has described itself.
+        Computed from the adapter's current view at call time. None from an
+        adapter that does not export a tree, and before the root device has
+        described itself.
         """
         adapter = self._adapter
         if isinstance(adapter, TreeExportingAdapter):
@@ -516,7 +520,7 @@ class SpanMqttClient:
 
         Flow:
         1. Create AsyncMqttBridge with broker credentials
-        2. Fetch Homie schema to determine panel size
+        2. Fetch the Homie schema, whose data model version selects the parser
         3. Build the adapter, which hands the bridge its topics
         4. Connect to MQTT broker, whose CONNACK the bridge subscribes on
         5. Wait for $state==ready and $description parsed
@@ -533,6 +537,14 @@ class SpanMqttClient:
             SpanPanelConnectionError: Cannot connect, device not ready, or
                 close() was called while connecting
             SpanPanelTimeoutError: Connection or ready timed out
+            SpanPanelSchemaVersionError: The panel reports a data-model-version
+                whose schema major cannot be determined, or its REST and MQTT
+                versions disagree.
+            SpanPanelFlatSchemaUnsupportedError: The panel runs flat-schema
+                firmware, which no release from 3.11.0 on parses.
+            SpanPanelAdapterMissingError: No installed package registers the
+                key this panel needs.
+            SpanPanelAdapterIncompatibleError: One does, and cannot be driven.
         """
         self._loop = asyncio.get_running_loop()
         self._ready_event = asyncio.Event()
@@ -701,10 +713,12 @@ class SpanMqttClient:
         subscribe to and so must exist before the first SUBSCRIBE. That makes the MQTT
         value a free second opinion, and until now nothing looked at it.
 
-        Nothing looking at it is how a v1.0 panel gets parsed by the flat adapter in
-        silence: a producer that publishes the MQTT property but omits the REST one
-        dispatches to ``schema_0``, every value in the tree is read against the wrong
-        vocabulary, and the connection reports success. Wrong numbers, no error.
+        Nothing looking at it was how, while a flat adapter shipped, a v1.0 panel got
+        parsed by it in silence: a producer that published the MQTT property but
+        omitted the REST one dispatched to ``schema_0``, every value in the tree was
+        read against the wrong vocabulary, and the connection reported success. Such
+        a producer is now refused as flat before the broker is opened; two values
+        that select different generations still reach this check.
 
         Raising rather than warning follows the rule dispatch already applies to an
         unparseable version: an unknown schema generation means every value in the
@@ -736,7 +750,7 @@ class SpanMqttClient:
                 f"generation: REST dataModelVersion={reported!r} selects "
                 f"{reported_key!r}, MQTT info/data-model-version={observed!r} selects "
                 f"{observed_key!r}. The migration guide requires the two to mirror each "
-                f"other; parsing the tree with either parser would misread values the "
+                f"other; parsing the tree as either generation would misread values the "
                 f"other owns."
             )
 
@@ -1036,10 +1050,10 @@ class SpanMqttClient:
         Args:
             value: DPS enum value (GRID, BATTERY, NONE, GENERATOR, PV)
 
-        The adapter names both the topic and the payload, because the two
-        schemas do not accept the same values. Flat takes this vocabulary
-        directly; v1.0 routes the command to `shed/asserted-islanding-state`,
-        whose enum is `NONE`/`ON_GRID`/`OFF_GRID`. Publishing `value` unchanged
+        The adapter names both the topic and the payload, because a schema need
+        not accept this vocabulary as it stands: v1.0 routes the command to
+        `shed/asserted-islanding-state`, whose enum is `NONE`/`ON_GRID`/`OFF_GRID`.
+        Publishing `value` unchanged
         would put a string outside that enum on the wire.
 
         Refused, with nothing published, when the panel does not declare the
@@ -1850,13 +1864,23 @@ class SpanMqttClient:
             return
 
         # Before anything is mutated, because this is where the upgrade can turn
-        # out to be one this install cannot follow: a flat panel that becomes
-        # v1.0 needs a package a flat-only install has no reason to have. The
-        # caller is a fire-and-forget task, so an escaping error would surface as
-        # a bare traceback; naming the missing package and keeping the parser we
-        # have is the same non-fatal stance the fetch retry takes above.
+        # out to be one this install cannot follow: a new generation may need a
+        # package this install lacks, and a panel that returns on flat firmware
+        # has no parser in any release from 3.11.0 on. The caller is a
+        # fire-and-forget task, so an escaping error would surface as a bare
+        # traceback; naming the problem and keeping the parser we have is the
+        # same non-fatal stance the fetch retry takes above.
         try:
             await self._preload_adapter(schema)
+        except SpanPanelFlatSchemaUnsupportedError as exc:
+            _LOGGER.error(
+                "Panel came back from schema generation %s on flat firmware: %s Keeping the %s "
+                "parser, which will report missing data rather than wrong data.",
+                old_key,
+                exc,
+                old_key,
+            )
+            return
         except (SpanPanelAdapterMissingError, SpanPanelAdapterIncompatibleError) as exc:
             _LOGGER.error(
                 "Panel upgraded from schema generation %s to %s, but this install cannot "

@@ -13,10 +13,8 @@ import logging
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import device_from_topics, replay
 from reference_payloads.synthetic_trees import PANEL_ID, hosted_circuit, panel, panel_with_positions, tree
-from span_panel_api_schema_0 import SchemaZeroAdapter
 from span_panel_api_schema_1.const import PANEL_POSITIONS_BY_MODEL, PANEL_SIZE_BY_MODEL
 from span_panel_api_schema_1.panel import panel_model_drift
 
@@ -116,10 +114,3 @@ def test_a_declared_feeds_role_marks_a_panel_that_publishes_solar_roles(role: st
 
 def test_a_panel_whose_circuits_declare_no_role_does_not() -> None:
     assert replay(panel_with_positions("MAIN_32", (1,)), PANEL_ID).build_snapshot().publishes_solar_roles is False
-
-
-def test_a_flat_panel_reports_no_range_and_no_roles() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert (snapshot.first_position, snapshot.last_position) == (None, None)
-    assert snapshot.publishes_solar_roles is False

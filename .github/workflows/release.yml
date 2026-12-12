@@ -21,7 +21,11 @@ on:
 # One release publishes exactly one of them, chosen by the tag prefix:
 #
 #   v3.0.0b1            -> span-panel-api            (the historical convention)
-#   schema-0-v1.0.0b1   -> span-panel-api-schema-0
+#   schema-1-v1.7.0     -> span-panel-api-schema-1
+#
+# span-panel-api-schema-0 was retired in 3.11.0 and its package removed, so a
+# `schema-0-v*` tag resolves to a manifest that does not exist and is refused
+# below; its published releases stay on PyPI.
 #
 # The version lives in the distribution's own pyproject.toml and this workflow
 # only verifies the tag agrees. It deliberately does not rewrite the version at

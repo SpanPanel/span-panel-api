@@ -7,8 +7,8 @@ exists and never hands it one, so a parser has no way to subscribe to anything.
 
 It turns out not to need one. `Controller` is given a transport that only
 *records* its subscriptions, and the adapter asks the transport layer for one
-broad subscription up front — the same thing the flat adapter does with
-``ebus/5/{serial}/#``. Every message then arrives through
+broad subscription up front — the same thing the flat adapter, retired in
+3.11.0, did with ``ebus/5/{serial}/#``. Every message then arrives through
 ``SchemaAdapter.handle_message`` and is routed here to whichever SDK callback
 asked for it.
 

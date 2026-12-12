@@ -27,6 +27,7 @@ from .exceptions import (
     SpanPanelCAChangedError,
     SpanPanelConnectionError,
     SpanPanelError,
+    SpanPanelFlatSchemaUnsupportedError,
     SpanPanelInsufficientPrivilegeError,
     SpanPanelPassphraseUnavailableError,
     SpanPanelRateLimitError,
@@ -112,8 +113,8 @@ __all__ = [  # noqa: RUF022
     # Added 2026-08-19: the charge-current ceiling on a commissioned EV charger,
     # the first settable property outside the panel and its circuits. Purely
     # additive -- a consumer that never asks for it is unaffected, and flat
-    # firmware publishes no such property, so the flat adapter answers None and
-    # the transport refuses.
+    # firmware publishes no such property, so the flat adapter (retired in
+    # 3.11.0) answered None and the transport refused.
     "EvseControlProtocol",
     # Added 2026-08-20 with device-scoped adoption: the first control whose
     # subject this library does not understand. Additive, and authorised by the
@@ -248,6 +249,11 @@ __all__ = [  # noqa: RUF022
     "SpanPanelSchemaVersionError",
     "SpanPanelConnectionError",
     "SpanPanelError",
+    # Added 2026-12-12 (3.11.0): a panel on flat firmware, which no adapter
+    # parses any more. A subclass of SpanPanelAdapterMissingError, so an except
+    # clause that already treats a missing `schema_0` adapter as flat keeps its
+    # meaning.
+    "SpanPanelFlatSchemaUnsupportedError",
     # Added 2026-10-02 (3.5.0): a 403 from a reduced-privilege token. A subclass
     # of SpanPanelAuthError, so every existing except clause keeps its meaning.
     "SpanPanelInsufficientPrivilegeError",

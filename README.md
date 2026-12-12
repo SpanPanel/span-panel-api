@@ -5,7 +5,6 @@
 [![Python Versions](https://img.shields.io/pypi/pyversions/span-panel-api?style=flat-square)](https://pypi.org/project/span-panel-api/)
 [![License](https://img.shields.io/github/license/SpanPanel/span-panel-api?style=flat-square)](https://github.com/SpanPanel/span-panel-api/blob/main/LICENSE)
 
-[![schema-0](https://img.shields.io/pypi/v/span-panel-api-schema-0?style=flat-square&label=schema-0)](https://pypi.org/project/span-panel-api-schema-0/)
 [![schema-1](https://img.shields.io/pypi/v/span-panel-api-schema-1?style=flat-square&label=schema-1)](https://pypi.org/project/span-panel-api-schema-1/)
 
 [![CI Status](https://img.shields.io/github/actions/workflow/status/SpanPanel/span-panel-api/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SpanPanel/span-panel-api/actions/workflows/ci.yml)
@@ -38,39 +37,36 @@ Moving from 2.x to 3.x is an install rather than only an upgrade: 3.0.0 removed 
 
 ## Installation
 
-Two packages: the transport, and a parser for your panel's schema. `span-panel-api` contains **no parser** — installing it alone gives a client that connects and then raises `SpanPanelAdapterMissingError`.
+Two packages: the transport, and the parser for the parent/child schema. `span-panel-api` contains **no parser** — installing it alone gives a client that connects and then raises `SpanPanelAdapterMissingError`.
 
 ```bash
-# flat schema, firmware r202603-r202627
-pip install "span-panel-api[schema-0]"
-
 # parent/child schema, firmware r202633+ (data-model-version 1.x)
 pip install "span-panel-api[schema-1]"
-
-# support either panel from one install
-pip install "span-panel-api[schema-0,schema-1]"
 ```
 
-The extras are the recommended spelling because they give `pip install -U` a correct upgrade path; naming `span-panel-api-schema-0` / `span-panel-api-schema-1` directly works too.
+The extra is the recommended spelling because it gives `pip install -U` a correct upgrade path; naming `span-panel-api-schema-1` directly works too.
+
+**Flat firmware (r202603 through r202627) is not supported from 3.11.0 on.** A panel that publishes no `data-model-version` is refused with `SpanPanelFlatSchemaUnsupportedError`. Such a panel stays on `span-panel-api` 3.10.x with `span-panel-api-schema-0`
+1.3.0, which remain on PyPI.
 
 ### The parser is hot-loaded, not imported
 
 `span-panel-api` never imports a parser. Each wire format is its own distribution, registering itself under the `span_panel_api.schema_adapters` entry-point group, and the transport reaches it by key at runtime:
 
 1. **Ask the panel first.** Before the broker is opened, the client fetches `GET /api/v2/homie/schema` over REST and reads `dataModelVersion`. Absence means the flat schema — a real signal, since the property arrived with the firmware that introduced
-   parent/child. Current parent/child firmware reports the canonical `MAJOR.MINOR[.PATCH]` form — `1.0` — which selects `schema_1` outright. A value whose major is still unambiguous but whose form is not canonical (`1`, `1_0`) dispatches on that major and
-   logs the deviation, so a firmware that changes format is visible before it is an outage. A value with no readable major (`v1.0`, `x`) raises `SpanPanelSchemaVersionError` rather than guessing: falling back to flat would hand a parent/child panel to the
-   flat parser, which does not fail — it produces plausible but wrong figures.
-2. **Enumerate without importing.** `installed_adapter_keys()` reads distribution metadata only. Nothing is imported to find out what is installed, so a flat panel never pays for `span-panel-api-schema-1` — nor for the eBus SDK underneath it.
+   parent/child — and is refused by name with `SpanPanelFlatSchemaUnsupportedError`, whatever is installed. Current parent/child firmware reports the canonical `MAJOR.MINOR[.PATCH]` form — `1.0` — which selects `schema_1` outright. A value whose major is
+   still unambiguous but whose form is not canonical (`1`, `1_0`) dispatches on that major and logs the deviation, so a firmware that changes format is visible before it is an outage. A value with no readable major (`v1.0`, `x`) raises
+   `SpanPanelSchemaVersionError` rather than guessing which schema a panel speaks.
+2. **Enumerate without importing.** `installed_adapter_keys()` reads distribution metadata only. Nothing is imported to find out what is installed, so a panel pays only for the parser it needs — and the eBus SDK underneath it.
 3. **Resolve on demand, once.** The adapter for the selected key is imported the first time a panel asks for it, then cached. The async paths run enumeration and resolution in a thread, so neither blocks the event loop.
 4. **Verify the contract before trusting it.** Every adapter declares `ADAPTER_CONTRACT` as a literal, and discovery rejects any that does not match this package's `ADAPTER_CONTRACT_VERSION`. Member presence is not the whole contract — a Protocol cannot
    express signatures at runtime — so this is what stops two packages built against different versions of each other failing much later as a bare `TypeError` inside the transport. A rejection is logged rather than raised, so one unusable third-party
    adapter cannot take down a panel whose own adapter is fine.
-5. **Re-dispatch when the panel changes underneath you.** A panel that upgrades firmware from flat to parent/child mid-life drops MQTT, reboots and comes back on a new schema. The client refetches, resolves the new adapter **before** touching any state,
+5. **Re-dispatch when the panel changes underneath you.** A panel that upgrades firmware to a new schema generation mid-life drops MQTT, reboots and comes back on a new schema. The client refetches, resolves the new adapter **before** touching any state,
    and swaps the parser in place — no reload. An install with no adapter for the new generation logs which package to install and keeps the parser it has.
 
-Three errors keep the failure modes apart, because the remedy differs: `SpanPanelAdapterMissingError` (install something), `SpanPanelSchemaVersionError` (a schema no adapter can even be named for), and `SpanPanelAdapterIncompatibleError` (installing more
-cannot help). All are exported from the top-level package.
+Four errors keep the failure modes apart, because the remedy differs: `SpanPanelAdapterMissingError` (install something), `SpanPanelFlatSchemaUnsupportedError` (flat firmware, which no release from 3.11.0 on parses; a subclass of the missing-adapter
+error), `SpanPanelSchemaVersionError` (a schema no adapter can even be named for), and `SpanPanelAdapterIncompatibleError` (installing more cannot help). All are exported from the top-level package.
 
 The consequence worth planning around: **supporting a new panel schema is an install, not an upgrade.** The distributions version independently — see [RELEASE.md](RELEASE.md).
 
@@ -88,11 +84,9 @@ The `SpanMqttClient` connects to the panel's MQTT broker (MQTTS or WebSocket) an
 in the adapter for that panel's schema:
 
 - **The transport** (this package) makes one wildcard subscription, routes messages, tracks connection state, publishes commands, and hands raw messages to whichever parser was resolved for this panel.
-- **The parser** (`span-panel-api-schema-0` or `span-panel-api-schema-1`) accumulates properties, decides when the panel is ready to read, and builds typed `SpanPanelSnapshot` dataclasses from what it has.
+- **The parser** (`span-panel-api-schema-1`) accumulates properties, decides when the panel is ready to read, and builds typed `SpanPanelSnapshot` dataclasses from what it has.
 
-That boundary is why `HomiePropertyAccumulator`, `HomieLifecycle` and `HomieDeviceConsumer` are **not** exported from this package: all three are flat-schema-specific rather than Homie-convention-level. The accumulator filters every topic against a single
-device's prefix and stores `node → prop`, which drops nearly every message under the parent/child model, and `HomieLifecycle`'s members are not Homie 5 `$state` values but a consumer-side progression encoding "one description received ⇒ ready". They live
-in `span_panel_api_schema_0`, where that model is correct. The parent/child parser reaches the same result differently, replaying the retained tree through the eBus SDK and waiting for every declared device to describe itself at any depth.
+Readiness is the parser's to decide because it depends on the schema: the parent/child parser replays the retained tree through the eBus SDK and waits for every declared device to describe itself at any depth.
 
 Changes are pushed to consumers via callbacks. Dirty-node tracking allows the snapshot builder to skip unchanged nodes, reducing per-scan CPU cost on constrained hardware.
 
@@ -113,7 +107,7 @@ This means the library can be dropped into any asyncio application — including
 
 Circuit names arrive as MQTT retained messages that may land after the Homie device transitions to `$state=ready`. The client handles this with a bounded wait during `connect()`:
 
-1. After the device reaches ready state, the client polls the resolved adapter's `circuit_nodes_missing_names()` every 250ms — a `SchemaAdapter` member, so both parsers answer it in their own terms.
+1. After the device reaches ready state, the client polls the resolved adapter's `circuit_nodes_missing_names()` every 250ms — a `SchemaAdapter` member, so each parser answers it in its own terms.
 2. As retained name properties arrive, the consumer stores them. Once all circuit-type nodes have a name, the wait returns immediately.
 3. If names have not all arrived within 10 seconds, the timeout expires (non-fatal) and the client proceeds — circuits without names will use fallback identifiers.
 
@@ -153,12 +147,12 @@ site details masked, and `None` otherwise.
 
 All panel state is represented as immutable, frozen dataclasses:
 
-- **`SpanPanelSnapshot`**: complete panel state. Identity (serial, firmware, data model version, vendor, model, hardware version), panel size, main breaker rating, main relay, door state, connection uptime on a flat panel, network links with the Wi-Fi SSID
-  and vendor cloud, grid and feedthrough power and energy, grid/DSM state, run configuration, dominant power source, grid islandability, per-leg voltages, power flows, lugs current and whether the lugs are the service entrance, the class of the device the
-  upstream lugs say feeds them, the role the feedthrough lugs declare for what they feed, busbar current, line frequency, the rating of the protection ahead of the upstream lugs and the utility service rating there, the first and last breaker positions,
-  whether any circuit declares what it feeds or a shared meter, shed policy and forecast. It holds `circuits`, `battery`, `batteries`, `pv`, `pv_inverters`, `evse`, `mid`, `pcs`, `adopted_devices` and `extension_properties`, and names in
-  `legacy_battery_key` the battery `battery` described before `batteries` existed. `structure_fingerprint` is a digest of the declared device tree that changes when a device is added or removed or a device's declarations change, and that a value, or a
-  description republished with only its `version` or device `name` changed, leaves alone, so a consumer can rebuild what it created from the tree when the tree changes rather than on every snapshot.
+- **`SpanPanelSnapshot`**: complete panel state. Identity (serial, firmware, data model version, vendor, model, hardware version), panel size, main breaker rating, main relay, door state, connection uptime, network links with the Wi-Fi SSID and vendor
+  cloud, grid and feedthrough power and energy, grid/DSM state, run configuration, dominant power source, grid islandability, per-leg voltages, power flows, lugs current and whether the lugs are the service entrance, the class of the device the upstream
+  lugs say feeds them, the role the feedthrough lugs declare for what they feed, busbar current, line frequency, the rating of the protection ahead of the upstream lugs and the utility service rating there, the first and last breaker positions, whether any
+  circuit declares what it feeds or a shared meter, shed policy and forecast. It holds `circuits`, `battery`, `batteries`, `pv`, `pv_inverters`, `evse`, `mid`, `pcs`, `adopted_devices` and `extension_properties`, and names in `legacy_battery_key` the
+  battery `battery` described before `batteries` existed. `structure_fingerprint` is a digest of the declared device tree that changes when a device is added or removed or a device's declarations change, and that a value, or a description republished with
+  only its `version` or device `name` changed, leaves alone, so a consumer can rebuild what it created from the tree when the tree changes rather than on every snapshot.
 - **`SpanCircuitSnapshot`**: one circuit. Id, name, relay state and requester, power, energy and their update times, tabs, 240 V, breaker rating and whether it declares one, current, priority, user controllability, sheddable / never-backup / always-on
   flags, device type, relative position, PCS management and priority, the `$target` pending state for relay and priority, nominal voltage, the breaker's protection functions and pole count, the role it declares for what it feeds, its load-type tags and
   locations, whether it serves a single load, whether the enclosure hosts it or only measures it, the other circuits its meter or relay is shared with, and whether it is a meter outside the panel, which has no breaker space, relay or shed priority and
@@ -177,9 +171,7 @@ All panel state is represented as immutable, frozen dataclasses:
 Identity is normalised across every DER class: **`model` is the human designation**, on `battery`, `evse` and `pv` alike, and **`part_number` is the SKU**, on `battery` and `evse`; `SpanPVSnapshot` has no SKU field. `product_name` was retired in 3.0.0 —
 see the changelog, because `battery.model` changes value for existing flat users at that upgrade.
 
-`mid`, `pcs`, `adopted_devices`, `extension_properties` and the per-DER link-health fields exist only under the parent/child schema. They are `None` or empty on a flat panel rather than absent, so a consumer reads the same snapshot type either way.
-
-`uptime_s` and a circuit's update times are the reverse: only the flat parser measures them, and they are `None` under the parent/child schema. Neither schema publishes proximity, so `SpanPanelSnapshot.proximity_proven` is always `None`; the panel's own
+`uptime_s` and a circuit's update times were measured only by the flat parser, retired in 3.11.0, and are `None` from the parent/child parser. The panel does not publish proximity, so `SpanPanelSnapshot.proximity_proven` is always `None`; the panel's own
 answer is `V2StatusInfo.proximity_proven`, from `GET /api/v2/status`.
 
 Two booleans can be unknown under the parent/child schema: `SpanCircuitSnapshot.is_240v` is `None` where no pole count is published, and `SpanPanelSnapshot.lugs_at_service_entrance` is `None` while the upstream lugs declare their feed and have not
@@ -579,29 +571,29 @@ The `PanelCapability` flag enum advertises transport features at runtime:
 
 ## Reference Payloads
 
-Captures of what a panel actually serves — the `GET /api/v2/homie/schema` document and a full 40-space parent/child retained-topic tree — ship as package data of the adapter that parses each, and their provenance is documented in
-[`tests/reference_payloads/`](tests/reference_payloads/README.md) beside the loaders that read them.
+A full 40-space parent/child retained-topic tree ships as package data of the adapter that parses it, and its provenance is documented in [`tests/reference_payloads/`](tests/reference_payloads/README.md) beside the loader that reads it.
 
 | Capture                  | Read from                                                  |
 | ------------------------ | ---------------------------------------------------------- |
-| `homie_schema.json`      | `span_panel_api_schema_0/reference/homie_schema.json`      |
 | `parent_child_tree.json` | `span_panel_api_schema_1/reference/parent_child_tree.json` |
 
-**Test-support data, and no runtime path reads either.** They ship so a downstream test suite pinned to a version of an adapter reads the same bytes that version was tested against, out of its own site-packages:
+**Test-support data, and no runtime path reads it.** It ships so a downstream test suite pinned to a version of the adapter reads the same bytes that version was tested against, out of its own site-packages:
 
 ```python
 from importlib.resources import files
 import json
 
-schema = json.loads((files("span_panel_api_schema_0") / "reference" / "homie_schema.json").read_text(encoding="utf-8"))
+tree = json.loads((files("span_panel_api_schema_1") / "reference" / "parent_child_tree.json").read_text(encoding="utf-8"))
 ```
+
+`span-panel-api-schema-0` shipped the flat `GET /api/v2/homie/schema` document the same way until it was retired in 3.11.0; this repository's tests now keep it under `tests/fixtures/v2/`.
 
 The bootstrap distribution ships neither: it registers no adapter and parses nothing. `span_panel_api.reference_payloads` and `span_panel_api_schema_1.reference_payloads` — the importable modules that existed until 3.1.0 — are still gone; these are data
 files read through `importlib.resources`, not an import surface.
 
 ## Project Structure
 
-One repository, three distributions. The bootstrap is at the root; each parser is a workspace member under `packages/`, published separately and versioned on its own axis.
+One repository, two distributions. The bootstrap is at the root; the parser is a workspace member under `packages/`, published separately and versioned on its own axis.
 
 ```text
 src/span_panel_api/          # distribution: span-panel-api (no parser)
@@ -627,12 +619,6 @@ src/span_panel_api/          # distribution: span-panel-api (no parser)
     ├── const.py             # MQTT/Homie constants + UUID helpers
     ├── control.py           # PublishOutcome, ControlCommand, ControlInterceptor
     └── models.py            # MqttClientConfig, MqttTransport
-
-packages/schema-0/           # distribution: span-panel-api-schema-0
-└── src/span_panel_api_schema_0/
-    ├── reference/           # homie_schema.json — test-support package data, not read at runtime
-    └── ...                  # Flat parser: HomiePropertyAccumulator, HomieLifecycle,
-                             # HomieDeviceConsumer, field metadata, SCHEMA_ANCHOR
 
 packages/schema-1/           # distribution: span-panel-api-schema-1
 ├── spec/                    # eBus capability catalogs, byte-copied from the emitter wheel; checked against, never parsed

@@ -205,8 +205,8 @@ class SchemaOneAdapter:
         Deliberately broader than the SDK's own per-device subscriptions,
         because the adapter is asked this once at connect and again after a
         reconnect — it has no way to add one when a child announces later. The
-        flat adapter takes the same approach with `ebus/5/{serial}/#`; here the
-        wildcard spans devices, since children are peers of the panel in the
+        flat adapter, retired in 3.11.0, took the same approach with
+        `ebus/5/{serial}/#`; here the wildcard spans devices, since children are peers of the panel in the
         topic tree rather than nodes beneath it.
         """
         return [f"{HOMIE_DOMAIN}/{HOMIE_VERSION}/#"]

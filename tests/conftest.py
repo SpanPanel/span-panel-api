@@ -6,9 +6,9 @@ import ast
 import asyncio
 import itertools
 import json
-import os
 from pathlib import Path
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Mapping
+import sys
 from unittest.mock import MagicMock, patch
 
 import paho.mqtt.client as paho
@@ -17,39 +17,13 @@ from paho.mqtt.client import ConnectFlags
 from paho.mqtt.reasoncodes import ReasonCode
 
 from expected_failures import EXPECTED_FAILURES
+from installed_adapters import DISTRIBUTION_MODULE, install_distribution
 import span_panel_api._http as _http_mod
+from span_panel_api.adapters import _reset_adapter_cache
 from span_panel_api.models import V2HomieSchema
 from span_panel_api.mqtt.client import SpanMqttClient
 from span_panel_api.mqtt.control import ControlDeadlines
-from span_panel_api_schema_0.const import TOPIC_PREFIX, TYPE_CIRCUIT, TYPE_CORE
-
-_DOTENV = Path(__file__).parent.parent / ".env"
-
-
-def _load_dotenv() -> None:
-    """Populate the environment from `.env`, without overriding what is set.
-
-    Read directly rather than through python-dotenv: this supplies the credentials
-    for the one check that needs a real panel (`LIVE_PANEL_*`), and taking a
-    dependency to parse four lines would put a package in the test path to save
-    nothing.
-
-    `setdefault`, never assignment. An exported value is a deliberate choice for
-    this run — pointing at a second panel to reproduce something — and a file
-    silently winning over it is the kind of surprise that costs an afternoon. See
-    `.env.example`; absence is fine, `test_live_flat_differential.py` skips.
-    """
-    if not _DOTENV.exists():
-        return
-    for raw in _DOTENV.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
-
-_load_dotenv()
+from span_panel_api_schema_1.const import HOMIE_DOMAIN, HOMIE_VERSION, TYPE_CIRCUIT, TYPE_PANEL
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -116,31 +90,116 @@ def _reset_plaintext_warnings() -> None:
     _http_mod._reset_plaintext_warnings()
 
 
+@pytest.fixture
+def install_adapters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Mapping[str, str]], None]]:
+    """Install a distribution registering more schema adapters, beside the shipped one.
+
+    Takes entry-point names to class names in `installed_adapters`. The
+    distribution goes on `sys.path` for the test only, so discovery finds it through
+    `importlib.metadata` exactly as it finds schema-1, and the loader's cache is reset
+    on both sides of it.
+    """
+
+    def install(adapters: Mapping[str, str]) -> None:
+        install_distribution(tmp_path, adapters)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        _reset_adapter_cache()
+
+    yield install
+    _reset_adapter_cache()
+    sys.modules.pop(DISTRIBUTION_MODULE, None)
+
+
 # ---------------------------------------------------------------------------
 # Constants shared across MQTT tests
 # ---------------------------------------------------------------------------
 
 SERIAL = "nj-2316-XXXX"
+TOPIC_PREFIX = f"{HOMIE_DOMAIN}/{HOMIE_VERSION}"
 TOPIC_PREFIX_SERIAL = f"{TOPIC_PREFIX}/{SERIAL}"
 
-# Minimal Homie description that makes the device "ready"
-MINIMAL_DESCRIPTION = json.dumps({"nodes": {"core": {"type": TYPE_CORE}}})
+
+def _description(
+    device_type: str,
+    name: str,
+    *,
+    nodes: dict[str, dict[str, object]] | None = None,
+    children: tuple[str, ...] = (),
+    root: str | None = None,
+) -> str:
+    """A Homie 5 `$description`, as the parent/child parser reads one."""
+    document: dict[str, object] = {
+        "homie": "5.0",
+        "version": 1,
+        "type": device_type,
+        "name": name,
+        "nodes": nodes or {},
+        "children": list(children),
+        "extensions": [],
+    }
+    if root is not None:
+        document["root"] = root
+        document["parent"] = root
+    return json.dumps(document)
+
+
+_INFO_NODE: dict[str, dict[str, object]] = {
+    "info": {"type": "info", "properties": {"data-model-version": {"datatype": "string"}}}
+}
+
+# The panel declaring only its data model version: with `$state=ready` the
+# smallest tree the parent/child parser calls ready. The version itself must be
+# published too (`DATA_MODEL_VERSION_TOPIC`), because connect() cross-checks it
+# against the REST schema's and refuses a panel whose two answers disagree.
+MINIMAL_DESCRIPTION = _description(TYPE_PANEL, "Panel", nodes=_INFO_NODE)
+
+DATA_MODEL_VERSION_TOPIC = f"{TOPIC_PREFIX_SERIAL}/info/data-model-version"
+"""Where the panel publishes the data model version `MOCK_SCHEMA` reports over REST, `1.0`."""
 
 DESCRIBED_CIRCUIT = "aabbccdd11223344556677889900aabb"
-"""A circuit id that `DESCRIPTION_WITH_CIRCUIT` actually declares."""
+"""The device id of the one circuit `DESCRIPTION_WITH_CIRCUIT` declares, which is also its circuit id."""
 
-# The same panel plus one circuit, for tests that command one. A circuit the
-# panel never declared yields no target and is refused, so `MINIMAL_DESCRIPTION`
-# cannot stand in: a control test on it would be asserting that a write to an
-# unknown circuit reaches the broker.
-DESCRIPTION_WITH_CIRCUIT = json.dumps({"nodes": {"core": {"type": TYPE_CORE}, DESCRIBED_CIRCUIT: {"type": TYPE_CIRCUIT}}})
+# The same panel with one circuit child, for tests that command one. A circuit
+# the panel never declared yields no target and is refused, so
+# `MINIMAL_DESCRIPTION` cannot stand in: a control test on it would be asserting
+# that a write to an unknown circuit reaches the broker. The circuit itself is
+# described by `CIRCUIT_MESSAGES`.
+DESCRIPTION_WITH_CIRCUIT = _description(TYPE_PANEL, "Panel", nodes=_INFO_NODE, children=(DESCRIBED_CIRCUIT,))
+
+CIRCUIT_MESSAGES: tuple[tuple[str, str], ...] = (
+    (
+        f"{TOPIC_PREFIX}/{DESCRIBED_CIRCUIT}/$description",
+        _description(
+            TYPE_CIRCUIT,
+            "Kitchen Lights",
+            nodes={
+                "info": {"type": "info", "properties": {"name": {"datatype": "string"}}},
+                "switch": {
+                    "type": "switch",
+                    "properties": {"relay": {"datatype": "enum", "format": "OPEN,CLOSED", "settable": True}},
+                },
+                "load-shed": {
+                    "type": "load-shed",
+                    "properties": {
+                        "priority": {"datatype": "enum", "format": "NEVER,SOC_THRESHOLD,OFF_GRID,UNKNOWN", "settable": True}
+                    },
+                },
+            },
+            root=SERIAL,
+        ),
+    ),
+    (f"{TOPIC_PREFIX}/{DESCRIBED_CIRCUIT}/info/name", "Kitchen Lights"),
+    (f"{TOPIC_PREFIX}/{DESCRIBED_CIRCUIT}/switch/relay", "CLOSED"),
+    (f"{TOPIC_PREFIX}/{DESCRIBED_CIRCUIT}/$state", "ready"),
+)
+"""The circuit `DESCRIPTION_WITH_CIRCUIT` declares: described, named and ready, with a settable relay and priority."""
 
 
 def flat_schema(panel_size: int = 32) -> V2HomieSchema:
     """A flat-schema REST response declaring ``panel_size`` breaker spaces.
 
     No ``data_model_version``: absence is exactly what marks a payload as flat,
-    so this is what dispatch reads to select schema_0.
+    so this is what dispatch reads to refuse the panel as flat firmware.
     """
     return V2HomieSchema(
         firmware_version="test",
@@ -168,8 +227,8 @@ def parent_child_schema(data_model_version: str = "1.0") -> V2HomieSchema:
     )
 
 
-# Mock schema for SpanMqttClient.connect() — panel_size=32, flat.
-MOCK_SCHEMA = flat_schema(32)
+# Mock schema for SpanMqttClient.connect(): a parent/child panel.
+MOCK_SCHEMA = parent_child_schema()
 
 
 # ---------------------------------------------------------------------------

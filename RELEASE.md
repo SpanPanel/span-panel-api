@@ -10,7 +10,9 @@ One repository, one [uv workspace](https://docs.astral.sh/uv/concepts/projects/w
 | Distribution              | Directory            | Manifest                           | Purpose                                                                 |
 | ------------------------- | -------------------- | ---------------------------------- | ----------------------------------------------------------------------- |
 | `span-panel-api`          | repository root      | `pyproject.toml`                   | The **bootstrap** — transport, dispatch, protocols. Contains no parser. |
-| `span-panel-api-schema-0` | `packages/schema-0/` | `packages/schema-0/pyproject.toml` | Flat-schema parser (firmware `r202603`–`r202627`)                       |
+| `span-panel-api-schema-1` | `packages/schema-1/` | `packages/schema-1/pyproject.toml` | Parent/child-schema parser (`data-model-version` 1.x)                   |
+
+`span-panel-api-schema-0`, the flat-schema parser (firmware `r202603`–`r202627`), was retired in 3.11.0 and its package removed from the workspace. Its releases stay on PyPI, and a `schema-0-v*` tag now fails at the manifest check below.
 
 Adapters are discovered at runtime through the `span_panel_api.schema_adapters` entry-point group. The bootstrap never imports an adapter, and adding an adapter to the field is an install, not an upgrade. Future adapters follow the same pattern under
 `packages/schema-N/`.
@@ -26,9 +28,9 @@ Consequences for releasing:
 The bootstrap and the adapters do not share a version, and this is deliberate rather than an oversight.
 
 - **The bootstrap** versions on its own library API — the transport and the `SchemaAdapter` protocol.
-- **An adapter** versions on _its_ library API. The wire format it parses is fixed and is declared by `SUPPORTS_DATA_MODEL_VERSIONS`, not by the version number. A release of `span-panel-api-schema-0` means the parser changed, never that the panel did.
+- **An adapter** versions on _its_ library API. The wire format it parses is fixed and is declared by `SUPPORTS_DATA_MODEL_VERSIONS`, not by the version number. A release of `span-panel-api-schema-1` means the parser changed, never that the panel did.
 
-So `span-panel-api 3.0.0` and `span-panel-api-schema-0 1.0.0` are unrelated numbers, and either can move without the other.
+So `span-panel-api 3.0.0` and `span-panel-api-schema-1 1.0.0` are unrelated numbers, and either can move without the other.
 
 Adapters declare a floor on the bootstrap (`span-panel-api>=3.0.0,<4.0`). That dependency is why the versions committed in the manifests are load-bearing: they participate in resolution, so they are not placeholders that a release process may overwrite.
 
@@ -44,18 +46,18 @@ resolve a future beta of its sibling without anyone asking for one. A beta is th
 | `vX.Y.Z`          | `span-panel-api`          | `pyproject.toml`                   |
 | `schema-N-vX.Y.Z` | `span-panel-api-schema-N` | `packages/schema-N/pyproject.toml` |
 
-Worked example for `schema-0-v1.0.0b1`:
+Worked example for `schema-1-v1.0.0b1`:
 
 ```text
-TAG                 = schema-0-v1.0.0b1
-${TAG#schema-}      → 0-v1.0.0b1          strip leading "schema-"
-${SCHEMA%%-v*}      → 0                   strip trailing "-v…"      ⇒ schema number
-PACKAGE             = span-panel-api-schema-0
-MANIFEST            = packages/schema-0/pyproject.toml
-VERSION             = ${TAG#schema-0-v} → 1.0.0b1
+TAG                 = schema-1-v1.0.0b1
+${TAG#schema-}      → 1-v1.0.0b1          strip leading "schema-"
+${SCHEMA%%-v*}      → 1                   strip trailing "-v…"      ⇒ schema number
+PACKAGE             = span-panel-api-schema-1
+MANIFEST            = packages/schema-1/pyproject.toml
+VERSION             = ${TAG#schema-1-v} → 1.0.0b1
 ```
 
-Because the schema number is _extracted_ rather than enumerated, a future `schema-1-v0.1.0` resolves to `packages/schema-1/pyproject.toml` with no change to the workflow.
+Because the schema number is _extracted_ rather than enumerated, a future `schema-2-v0.1.0` resolves to `packages/schema-2/pyproject.toml` with no change to the workflow.
 
 A tag matching neither form (`1.2.3`, `nightly`) fails immediately with a message naming both accepted forms.
 
@@ -64,8 +66,8 @@ A tag matching neither form (`1.2.3`, `nightly`) fails immediately with a messag
 The workflow **verifies** the version; it does not write it.
 
 ```text
-tag  schema-0-v1.0.0b1
-  ⇒ packages/schema-0/pyproject.toml must declare version = "1.0.0b1"
+tag  schema-1-v1.0.0b1
+  ⇒ packages/schema-1/pyproject.toml must declare version = "1.0.0b1"
   ⇒ otherwise the job fails without publishing
 ```
 
@@ -95,7 +97,7 @@ A mismatch is a hard failure with both numbers in the message, so the common mis
 The job prints exactly what it resolved, which is the first thing to read if something looks wrong:
 
 ```text
-Tag 'schema-0-v1.0.0b1' releases span-panel-api-schema-0 1.0.0b1 from packages/schema-0/pyproject.toml
+Tag 'schema-1-v1.0.0b1' releases span-panel-api-schema-1 1.0.0b1 from packages/schema-1/pyproject.toml
 Version 1.0.0b1 confirmed.
 ```
 
@@ -108,15 +110,18 @@ To release the whole workspace:
 1. Bump every manifest that changed, in one branch, with its changelog entry.
 2. If the bootstrap's version moved and adapters need the new floor, update `span-panel-api>=…` in each adapter manifest **in the same branch**. Do not release an adapter whose floor points at a bootstrap version that is not yet on PyPI.
 3. Merge and let CI go green.
-4. Cut the releases **bootstrap first, then each adapter**:
+4. Cut the releases so that **a distribution whose floor names another's new version goes after it**. PyPI accepts them in any order, but this one means there is never a window in which a distribution is installable and what it requires is not.
 
-   ```text
-   v3.0.0                → span-panel-api
-   schema-0-v1.0.0       → span-panel-api-schema-0
-   schema-1-v1.0.0       → span-panel-api-schema-1
-   ```
+   - When the adapters' floors on `span-panel-api` move to the new bootstrap, cut the **bootstrap first**, then each adapter:
 
-   PyPI accepts them in any order, but bootstrap-first means there is never a window in which an adapter is installable and its dependency is not.
+     ```text
+     v3.0.0                → span-panel-api
+     schema-1-v1.0.0       → span-panel-api-schema-1
+     ```
+
+   - When the bootstrap raises its extras' floors (`span-panel-api-schema-1>=…`) to adapter versions not yet on PyPI, cut **those adapters first**, then the bootstrap. Released first, the bootstrap would leave `span-panel-api[schema-1]` at the new version
+     unresolvable until the adapter arrives.
+   - Never let the two floors name each other's new versions in one release: neither could go first. An adapter that needs nothing from the new bootstrap keeps its floor where it is.
 
 5. Verify from PyPI rather than from CI — see below.
 
@@ -173,31 +178,24 @@ CI going green proves the build, not the install. The seam this repository is bu
 # 1. The bootstrap alone must fail by name, not with ModuleNotFoundError
 python3 -m venv .solo && ./.solo/bin/pip install span-panel-api
 ./.solo/bin/python -c "
-from span_panel_api.adapters import installed_adapter_keys, resolve_adapter, DEFAULT_ADAPTER_KEY
+from span_panel_api.adapters import installed_adapter_keys, resolve_adapter
 from span_panel_api.exceptions import SpanPanelAdapterMissingError
 print('adapters:', installed_adapter_keys())
 try:
-    resolve_adapter(DEFAULT_ADAPTER_KEY, 'release check')
+    resolve_adapter('schema_1', 'release check')
 except SpanPanelAdapterMissingError as exc:
     print('raised as designed:', exc.needed, exc.available)
 "
 
-# 2. Both packages: the adapter resolves through discovery
-python3 -m venv .both && ./.both/bin/pip install "span-panel-api[schema-0]"
+# 2. The extra is the upgrade path, so check it resolves the adapter through discovery
+python3 -m venv .both && ./.both/bin/pip install "span-panel-api[schema-1]"
 ./.both/bin/python -c "
-from span_panel_api.adapters import installed_adapter_keys
-print('adapters:', installed_adapter_keys())
-"
-
-# 3. The extra is the upgrade path, so check it resolves the adapter too
-python3 -m venv .all && ./.all/bin/pip install "span-panel-api[schema-0,schema-1]"
-./.all/bin/python -c "
 from span_panel_api.adapters import installed_adapter_keys
 print('adapters:', installed_adapter_keys())
 "
 ```
 
-Expected: `adapters: []` then a named `SpanPanelAdapterMissingError` in the first, `adapters: ['schema_0']` in the second, and both keys in the third.
+Expected: `adapters: []` then a named `SpanPanelAdapterMissingError` in the first, and `adapters: ['schema_1']` in the second.
 
 Add `--pre` only when the versions being verified are pre-releases. A final's floors never name a prerelease, so verifying one needs no `--pre`.
 
@@ -221,6 +219,6 @@ run the suite — and the suite is what says whether the wire moved. See DEVELOP
 
 ## A capture change is a release of the adapter that ships it
 
-Each adapter carries the reference capture its consumers test against — `span_panel_api_schema_1/reference/parent_child_tree.json` and `span_panel_api_schema_0/reference/homie_schema.json`. Those are package data, so re-running a capture changes what the
-wheel contains even when no parser did, and that is a release of that adapter like any other change to its contents. Bump the adapter's version and add a CHANGELOG entry saying the capture moved; downstream test suites read these bytes out of the version
-they pin, and a version that silently means two different trees is the thing this arrangement exists to prevent.
+Each adapter carries the reference capture its consumers test against — `span_panel_api_schema_1/reference/parent_child_tree.json`. That is package data, so re-running a capture changes what the wheel contains even when no parser did, and that is a release
+of that adapter like any other change to its contents. Bump the adapter's version and add a CHANGELOG entry saying the capture moved; downstream test suites read these bytes out of the version they pin, and a version that silently means two different trees
+is the thing this arrangement exists to prevent.

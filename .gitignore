@@ -38,6 +38,6 @@ coverage_output.log
 
 # Captures taken from a real panel. These carry the panel's serial (which is also
 # its MQTT username), the household's circuit names, and real consumption — none
-# of which belongs in a repository. The differential that reads them commits its
-# *verdict* only, never the capture, and skips when the file is absent.
+# of which belongs in a repository. The flat-firmware differential that took them
+# was retired in 3.11.0; the rule stays so a capture left in a checkout stays out.
 tests/fixtures/live_*.json

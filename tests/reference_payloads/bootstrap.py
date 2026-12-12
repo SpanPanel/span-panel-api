@@ -1,37 +1,33 @@
-"""The bootstrap distribution's reference payload: the homie schema document.
+"""The bootstrap's reference payload: a flat panel's homie schema document.
 
-`homie_schema.json` is the response of `span_panel_api.auth.get_homie_schema()`,
-modelled by `V2HomieSchema`, and dispatch reads its `data_model_version` to
-decide *which* adapter parses the panel at all. The parent/child device tree is
-the other half of that story and lives in `schema_one`, beside the replay that
-can interpret it.
+`tests/fixtures/v2/homie_schema.json` is the response of
+`span_panel_api.auth.get_homie_schema()` from a panel on flat firmware, modelled
+by `V2HomieSchema`. Dispatch reads its `data_model_version`, absent here, to
+decide which adapter parses the panel, and refuses this one: no release of this
+library parses the flat schema any more. The bootstrap still reads the document,
+because reading it is how a flat panel is recognised. The parent/child device
+tree lives in `schema_one`, beside the replay that can interpret it.
 
-**The bytes come out of the installed wheel, not out of this tree.** They are
-package data of `span-panel-api-schema-0` — read through `importlib.resources`,
-so a downstream test suite pinned to a version of that distribution loads the
-same bytes this suite does, from its own site-packages, without vendoring a copy
-and without a guard to keep that copy honest. Test-support data, never read on a
-runtime path: nothing in the adapter opens it, and `V2HomieSchema` is
-constructed from a live panel response in production.
+Test data, never read on a runtime path: `V2HomieSchema` is constructed from a
+live panel response in production.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from importlib.resources import files
 import json
+from pathlib import Path
 
 from span_panel_api.models import HomieSchemaTypes
 
-_HOMIE_SCHEMA = files("span_panel_api_schema_0") / "reference" / "homie_schema.json"
+_HOMIE_SCHEMA = Path(__file__).resolve().parent.parent / "fixtures" / "v2" / "homie_schema.json"
 
 
 def homie_schema() -> Mapping[str, object]:
     """The captured `GET /api/v2/homie/schema` response, parsed.
 
     Taken from a live 32-space panel on `spanos2/r202603/05`; serial numbers are
-    masked. `typesSchemaHash` is `sha256:d347556a07d98f40`, which is the value
-    `span_panel_api_schema_0.const.SCHEMA_ANCHOR` is pinned to.
+    masked. `typesSchemaHash` is `sha256:d347556a07d98f40`.
     """
     document: object = json.loads(_HOMIE_SCHEMA.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
@@ -42,10 +38,8 @@ def homie_schema() -> Mapping[str, object]:
 def homie_schema_types() -> HomieSchemaTypes:
     """The captured schema's `types` map.
 
-    Separate from `homie_schema()` because this is the shape a field-metadata
-    build takes — `span_panel_api_schema_0.field_metadata.build_field_metadata`
-    accepts exactly this type — so a caller checking an adapter's output against
-    the schema never has to reach into an untyped document to get it.
+    Separate from `homie_schema()` because this is the shape `V2HomieSchema.types`
+    takes, so a caller never has to reach into an untyped document to get it.
     """
     types = homie_schema()["types"]
     if not isinstance(types, dict):

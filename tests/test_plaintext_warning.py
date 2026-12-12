@@ -76,11 +76,12 @@ V2_AUTH_JSON = {
 
 PEM = "-----BEGIN CERTIFICATE-----\nsynthetic\n-----END CERTIFICATE-----"
 
-#: A flat-schema fetch: no `dataModelVersion`, which is what routes the panel
-#: to the schema_0 adapter the dev environment has installed.
+#: A parent/child schema fetch: `dataModelVersion` 1.0, which is what routes the
+#: panel to the schema_1 adapter the dev environment has installed.
 SCHEMA_JSON = {
-    "firmwareVersion": "spanos2/r202603/05",
-    "types": {"energy.ebus.device.circuit": {"space": {"datatype": "integer", "format": "1:32:1"}}},
+    "firmwareVersion": "spanos3/r202639/03",
+    "dataModelVersion": "1.0",
+    "types": {},
 }
 
 

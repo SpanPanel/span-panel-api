@@ -51,14 +51,11 @@ jobs:
       run: |
         uv run pre-commit run --all-files
 
-    # -rs so a skip that does survive is named in the log rather than counted. The
-    # only ones expected here are test_live_flat_differential.py, which needs a
-    # capture from a real panel that is deliberately gitignored.
+    # -rs so a skip that does survive is named in the log rather than counted.
     - name: Run tests with pytest
       run: |
         uv run pytest tests/ -v -rs \
           --cov=src/span_panel_api \
-          --cov=packages/schema-0/src/span_panel_api_schema_0 \
           --cov=packages/schema-1/src/span_panel_api_schema_1 \
           --cov-report=xml --cov-report=term-missing
 
@@ -134,17 +131,16 @@ jobs:
             print(f'{wheel}: py.typed present')
         "
 
-    # Each adapter ships the reference capture its consumers test against, so a
+    # The adapter ships the reference capture its consumers test against, so a
     # downstream suite reads the bytes its pinned version was built against rather
     # than vendoring a copy. Nothing in the manifests declares that -- hatchling
     # ships a directory inside a package directory either way -- so the built
     # artifact is where it has to be asserted.
-    - name: Verify each adapter wheel ships its reference capture
+    - name: Verify the adapter wheel ships its reference capture
       run: |
         python -c "
         import glob, sys, zipfile
         expected = {
-            'span_panel_api_schema_0': 'span_panel_api_schema_0/reference/homie_schema.json',
             'span_panel_api_schema_1': 'span_panel_api_schema_1/reference/parent_child_tree.json',
         }
         wheels = glob.glob('dist/*.whl')

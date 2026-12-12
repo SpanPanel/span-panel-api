@@ -350,7 +350,8 @@ def build_battery(
         vendor_name=_optional(text(bess, NODE_INFO, PROP_VENDOR_NAME)),
         # No crossover any more. The snapshot speaks v1.0's vocabulary, so
         # `info/model` is the designation and `info/part-number` is the SKU, on every
-        # device class. `schema_0` translates flat's irregular naming into this shape.
+        # device class. The retired flat adapter translated flat's irregular naming
+        # into this shape.
         model=_optional(text(bess, NODE_INFO, PROP_MODEL)),
         part_number=_optional(text(bess, NODE_INFO, PROP_PART_NUMBER)),
         serial_number=_optional(text(bess, NODE_INFO, PROP_SERIAL_NUMBER)),

@@ -167,7 +167,8 @@ class SpanPanelSchemaVersionError(SpanPanelError):
     never seen, and the honest response is to say so.
 
     Absence is not this error: a panel that publishes no data-model-version at
-    all is speaking the flat schema, which is a real and supported signal.
+    all is speaking the flat schema, a real signal that this library refuses by
+    name with SpanPanelFlatSchemaUnsupportedError.
     """
 
     def __init__(self, data_model_version: str) -> None:
@@ -183,14 +184,47 @@ class SpanPanelSchemaVersionError(SpanPanelError):
 class SpanPanelAdapterMissingError(SpanPanelError):
     """No installed adapter covers the schema this panel publishes."""
 
-    def __init__(self, needed: str, reason: str, available: list[str]) -> None:
+    def __init__(self, needed: str, reason: str, available: list[str], message: str | None = None) -> None:
         self.needed = needed
         self.reason = reason
         self.available = available
         super().__init__(
-            f"Panel requires adapter {needed!r} (reason: {reason}); "
-            f"installed adapters: {sorted(available)}. "
-            "Update the integration or install the missing adapter package."
+            message
+            if message is not None
+            else (
+                f"Panel requires adapter {needed!r} (reason: {reason}); "
+                f"installed adapters: {sorted(available)}. "
+                "Update the integration or install the missing adapter package."
+            )
+        )
+
+
+class SpanPanelFlatSchemaUnsupportedError(SpanPanelAdapterMissingError):
+    """The panel runs flat-schema firmware, which this release does not parse.
+
+    A panel that publishes no data-model-version speaks the flat schema of SPAN
+    firmware r202603 through r202627. Its parser, `span-panel-api-schema-0`, was
+    retired in 3.11.0, so no adapter covers it and none will be installed: the
+    remedy is a firmware update, or staying on the 3.10 line with that adapter.
+
+    A subclass of SpanPanelAdapterMissingError, whose `needed` key it keeps, so
+    a caller that already treats a missing `schema_0` adapter as a flat panel
+    goes on doing so. Raised before any installed adapter is imported (only the
+    entry-point names are read, for `available`), so a leftover
+    `span-panel-api-schema-0` is never imported and never reported as a
+    mismatched pair to upgrade.
+    """
+
+    def __init__(self, needed: str, reason: str, available: list[str]) -> None:
+        super().__init__(
+            needed=needed,
+            reason=reason,
+            available=available,
+            message=(
+                f"This panel runs flat-schema firmware ({reason}), which span-panel-api "
+                "3.11.0 and later do not support. Update the panel's firmware, or stay on "
+                "span-panel-api 3.10.x with span-panel-api-schema-0 1.3.0."
+            ),
         )
 
 

@@ -270,25 +270,21 @@ class SchemaAdapter(Protocol):
         move: the change is additive plus a removal, not a redefinition.
 
         **None means the panel declares this circuit's relay non-commandable.**
-        The rule is the eBus `switch` capability's rather than either adapter's:
+        The rule is the eBus `switch` capability's rather than an adapter's:
         `relay` is *"Settable when `relay-controllable = true`"*, and
         `relay-controllable` false means "locked (for example a circuit
         commissioned as permanently on)". Under v1.0 both halves of that are on
-        the wire and either saying no is a refusal; the flat schema, which
-        predates capability nodes, spells the same fact `always-on`. The
+        the wire and either saying no is a refusal. The
         transport must refuse rather than publish, the same contract
         `set_evse_charge_limit_target` states: an address that resolves is the
         authorisation, and a topic built by string formatting alone authorises
         nothing.
 
-        **None also where the panel carries no circuit under that id.** Both
-        adapters resolve the id before they build anything, so an id nothing
+        **None also where the panel carries no circuit under that id.** An
+        adapter resolves the id before it builds anything, so an id nothing
         published yields no target rather than a well-formed topic aimed at
-        nothing. The flat adapter's lookup used to default an unpublished value
-        to the empty string, which parses as "not always-on" and reads as
-        permission; the two adapters answer the same question and now answer it
-        the same way. `has_circuit` reports this case separately, so a transport
-        can say which of the two refusals it is raising.
+        nothing. `has_circuit` reports this case separately, so a transport can
+        say which of the two refusals it is raising.
 
         Widening the return type does not move `ADAPTER_CONTRACT_VERSION`
         either, and the direction is why. An older adapter returns a
@@ -303,8 +299,9 @@ class SchemaAdapter(Protocol):
     def set_circuit_priority_target(self, circuit_id: str) -> ControlTarget | None:
         """Where a shed-priority command goes, and the property that reports it, or None.
 
-        None where the panel declares the priority locked -- `never-backup`
-        under the flat schema, `$settable` on `load-shed/priority` under v1.0 --
+        None where the panel declares the priority locked -- `$settable` on
+        `load-shed/priority` under v1.0, as `never-backup` did under the flat
+        schema --
         which is the same reading `SpanCircuitSnapshot.is_never_backup` reports.
 
         Under v1.0 the lock is announced by *omitting* `$settable`, which is
@@ -383,9 +380,10 @@ class SchemaAdapter(Protocol):
         where the adapter can report a property with no value; a consumer that
         needs the previous value keeps it itself.
 
-        Under the flat schema every property belongs to the one device, so
-        `device_id` is the panel serial rather than being omitted. Filling it in
-        is what lets a consumer treat both schemas' streams as one shape.
+        Under the flat schema, parsed until 3.11.0, every property belonged to
+        the one device, so `device_id` was the panel serial rather than being
+        omitted. Filling it in is what let a consumer treat both schemas'
+        streams as one shape.
         """
 
 

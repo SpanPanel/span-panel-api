@@ -75,17 +75,17 @@ class SpanCircuitSnapshot:
     # from whether its value has arrived. `True`: declared, so `breaker_rating_a`
     # is `None` only until the retained value lands. `False`: the panel
     # publishes no rating for this circuit. `None`: the adapter does not say
-    # (flat, REST, a hand-built snapshot) and the consumer must treat it as
-    # not known, never as `False`.
+    # (REST, a hand-built snapshot) and the consumer must treat it as not
+    # known, never as `False`.
     breaker_rating_declared: bool | None = None
     always_on: bool = False  # v2 new: circuit/always-on
     relay_requester: str = "UNKNOWN"  # v2 new: circuit/relay-requester
     # Epoch seconds at which the reading last changed, as received over MQTT.
-    # Flat only: the tree adapter records no such time, and a reading that has
-    # not arrived has no time either, so both are `None` rather than a `0` that
-    # reads as 1970.
-    energy_accum_update_time_s: int | None = None  # flat: MQTT receipt time
-    instant_power_update_time_s: int | None = None  # flat: MQTT receipt time
+    # Only the flat adapter, retired in 3.11.0, recorded this time. The tree
+    # adapter records none, and a reading that has not arrived has no time
+    # either, so both are `None` rather than a `0` that reads as 1970.
+    energy_accum_update_time_s: int | None = None  # `None` from the tree adapter
+    instant_power_update_time_s: int | None = None  # `None` from the tree adapter
     relay_state_target: str | None = None  # v2: $target for relay (desired state)
     priority_target: str | None = None  # v2: $target for shed-priority (desired state)
 
@@ -150,7 +150,7 @@ class SpanCircuitSnapshot:
     `None` where the circuit declares no role, has not published it, or
     publishes a value outside `FEEDS_ROLES`. Reported as declared and nothing
     more: `device_type` stays as published, so a circuit whose role is solar is
-    still a circuit. The flat schema declares no roles.
+    still a circuit.
     """
 
     poles: int | None = None
@@ -158,8 +158,7 @@ class SpanCircuitSnapshot:
 
     `None` where the circuit declares no pole count, has not published it, or
     publishes one that is not a finite number: a meter outside the panel has no
-    breaker. `is_240v` is read from the same count. The flat schema publishes
-    no count.
+    breaker. `is_240v` is read from the same count.
     """
     tags: tuple[str, ...] | None = None
     """The kinds of load the circuit serves, from `info/tags`.
@@ -188,7 +187,7 @@ class SpanCircuitSnapshot:
     published it, or publishes a value outside `CONNECTION_POINTS`. Reported as
     published: `measures_outside_panel` is still read from whether the circuit
     declares breaker spaces, as it is on firmware that publishes no connection
-    point, and not from this. The flat schema declares none.
+    point, and not from this.
     """
 
 
@@ -253,7 +252,7 @@ class SpanPVSnapshot:
     """
 
     device_id: str | None = None
-    """The inverter's id on the wire: the v1.0 device id, or the flat node id.
+    """The inverter's id on the wire: the v1.0 device id.
 
     For addressing and diagnostics, never for identity. On a panel with more
     than one inverter every PV device id changes at firmware r202639, the one
@@ -278,8 +277,8 @@ class SpanPVSnapshot:
     `connection/fed-by-device-id`, the two references the panel values. `None`
     where that connection declares no count or has not published it, where no
     connection or more than one names the inverter (the specification sums flow
-    across connection points, never counts), on a `pv` that describes several
-    inverters together, and on the flat schema. Never derived from how many
+    across connection points, never counts), and on a `pv` that describes
+    several inverters together. Never derived from how many
     inverters the panel publishes, and never defaulted to 1.
     """
 
@@ -543,8 +542,7 @@ class SpanEvseSnapshot:
     `charge_current_limit_settable` answers. `None` where the charger declares
     no limit, no `$format`, or the format leaves this side open, and where the
     format cannot be read as an integer range (not `integer`, not `<min>:<max>`,
-    a bound that is not a plain integer, or a minimum above the maximum). `None`
-    on the flat schema, which declares no range.
+    a bound that is not a plain integer, or a minimum above the maximum).
     """
 
     charge_current_limit_maximum_a: int | None = None
@@ -566,7 +564,7 @@ class SpanEvseSnapshot:
     Addresses `switch/lock-state` on the charger's own device, and is present
     only where that declaration carries `$settable`: absence is refusal, so a
     lock the charger reports but does not accept writes to has no target. The
-    value written is one of `lock_state_options`. `None` on the flat schema.
+    value written is one of `lock_state_options`.
     """
 
     lock_state_options: tuple[str, ...] | None = None
@@ -654,23 +652,22 @@ class SpanBatterySnapshot:
     # Whether the panel's device tree declares a battery, v1.0 only. True from the
     # moment the battery describes itself, before any of its values arrive, so a
     # battery whose state of charge is never published is still a battery. None
-    # on the flat schema, which has no battery device to declare and publishes
-    # its battery values whether or not one is installed.
+    # where no adapter answered, as on a snapshot built by hand.
     present: bool | None = None
 
     # The circuit whose `connection/feeds-device-id` names this battery, v1.0
     # only. Where it is set and no device claims the battery through a
     # `fed-by-*` record, `connected` is that circuit's `feeds-device-status`.
     # None where no circuit feeds the battery, as when it sits ahead of the
-    # upstream lugs, and on the flat schema.
+    # upstream lugs.
     feed_circuit_id: str | None = None
 
     device_id: str | None = None
     """The battery's id on the wire, the v1.0 device id. v1.0 only.
 
     For addressing and diagnostics, never for identity: see `node_id`. `None`
-    on the absent record, on a `battery` that describes several batteries
-    together, and on the flat schema.
+    on the absent record and on a `battery` that describes several batteries
+    together.
     """
 
     node_id: str | None = None
@@ -683,8 +680,8 @@ class SpanBatterySnapshot:
     device id and a battery fed through the lugs, where no circuit feeds it.
     Keys are given in device-id order, and a battery whose key another battery
     already holds, as when two publish one serial, is keyed by its device id
-    instead. `None` on the absent record, on a `battery` that describes several
-    batteries together, and on the flat schema.
+    instead. `None` on the absent record and on a `battery` that describes
+    several batteries together.
     """
 
     unit_count: int | None = None
@@ -693,8 +690,8 @@ class SpanBatterySnapshot:
     Read as `SpanPVSnapshot.unit_count` is: where exactly one circuit or lugs
     device names the battery, its count. `None` where that connection declares
     no count or has not published it, where no connection or more than one
-    names the battery, on the absent record, on a `battery` that describes
-    several batteries together, and on the flat schema. Never derived from how
+    names the battery, on the absent record, and on a `battery` that describes
+    several batteries together. Never derived from how
     many batteries the panel publishes, and never defaulted to 1.
     """
 
@@ -939,9 +936,9 @@ class V2HomieSchema:
     # fetched before MQTT is opened rather than during connect(). Absent on flat
     # firmware (r202603-r202627) and present from r202633, which SPAN confirmed
     # is a reliable signal over REST — the same one MQTT publishes as
-    # ``info/data-model-version``. Defaulted so a caller constructing this model
-    # directly still describes a flat panel, which is what every panel in the
-    # field is today.
+    # ``info/data-model-version``. Defaulted to absence, so a caller constructing
+    # this model directly describes a flat panel, which the client refuses by
+    # name (`SpanPanelFlatSchemaUnsupportedError`).
     data_model_version: str | None = None
 
     @property
@@ -1025,8 +1022,9 @@ class ControlTarget:
     device_id: str
     """The Homie device, as the observation stream names it.
 
-    Under the flat schema every property belongs to the panel, so this is the
-    panel serial. Under parent/child it is whichever device owns the node.
+    Under the flat schema, parsed until 3.11.0, every property belonged to the
+    panel, so this was the panel serial. Under parent/child it is whichever
+    device owns the node.
     """
 
     node_id: str
@@ -1360,8 +1358,8 @@ class SpanPanelSnapshot:
     proximity_proven: bool | None
     # Seconds since this client last saw the panel's `$state` turn `ready`: a
     # connection uptime measured here, not the panel's own uptime, which no
-    # schema publishes. Flat only; `None` from the tree adapter, and before the
-    # first `ready`.
+    # schema publishes. Only the flat adapter, retired in 3.11.0, measured it;
+    # `None` from the tree adapter, and before the first `ready`.
     uptime_s: int | None
     eth0_link: bool  # v1: direct | v2: core/ethernet
     wlan_link: bool  # v1: direct | v2: core/wifi
@@ -1381,8 +1379,7 @@ class SpanPanelSnapshot:
     # The enclosure's own build identity, for the device card rather than for an
     # entity. `None` when the panel publishes nothing, never a default string:
     # the consumer has shown its own text since before these were readable, and
-    # a default invented here would silently replace it. v1.0 only -- flat
-    # declares none of the three.
+    # a default invented here would silently replace it.
     vendor_name: str | None = None
     """`info/vendor-name` -- who made the enclosure."""
     model: str | None = None
@@ -1433,8 +1430,7 @@ class SpanPanelSnapshot:
     The reported model's range as the adapter's model table gives it, where
     the table knows the model, otherwise the lowest occupied space. An occupied
     space outside a known model's range does not move it: the adapter warns
-    once for that panel instead. `None` on the flat schema and where neither is
-    known. Together with `last_position` it says which positions exist,
+    once for that panel instead. `None` where neither is known. Together with `last_position` it says which positions exist,
     occupied or not; no circuit is made up for an empty one.
     """
     last_position: int | None = None
@@ -1445,8 +1441,7 @@ class SpanPanelSnapshot:
 
     The declaration decides, not the value: a circuit that declares the role
     before publishing it, or declares a role other than solar, still marks the
-    panel as one that says where its solar is. `False` on the flat schema,
-    which declares no roles.
+    panel as one that says where its solar is.
     """
 
     publishes_shared_meters: bool | None = None
@@ -1457,8 +1452,8 @@ class SpanPanelSnapshot:
     included, and publishes a value only where a meter is shared. Such a panel
     publishes each circuit of a multi-load breaker as its own device with its
     own rating. `False` where no circuit declares the list, as on MAIN 32.
-    `None` where the adapter does not answer -- the flat schema's, one older
-    than this field, a hand-built snapshot -- and the consumer must treat it as
+    `None` where the adapter does not answer -- one older than this field, a
+    hand-built snapshot -- and the consumer must treat it as
     not known, never as `False`.
     """
 
@@ -1576,8 +1571,8 @@ class SpanPanelSnapshot:
     circuit that feeds it, else its device id; `SpanBatterySnapshot.node_id`
     gives the whole rule.
 
-    Empty when the panel declares no battery, on the flat schema, which has no
-    battery device to declare, and from an adapter that predates the field; a
+    Empty when the panel declares no battery, and from an adapter that
+    predates the field; a
     consumer falls back to `battery` in that case. A defaulted snapshot field
     for the reason `adopted_devices` gives.
     """
@@ -1586,8 +1581,7 @@ class SpanPanelSnapshot:
 
     The battery a consumer that showed one battery was showing, so that consumer
     can stay bound to it when the panel publishes more. `None` where the panel
-    declares no battery, on the flat schema, and from an adapter that predates
-    the field.
+    declares no battery, and from an adapter that predates the field.
     """
     evse: dict[str, SpanEvseSnapshot] = field(default_factory=dict)  # keyed by serial (see SpanEvseSnapshot.node_id)
     mid: SpanMidSnapshot | None = None
@@ -1602,10 +1596,7 @@ class SpanPanelSnapshot:
     adopted_devices: tuple[AdoptedDevice, ...] = ()
     """Devices on the tree whose type this library models no fields for.
 
-    Empty for every adapter that does not answer the question. schema_0 never
-    populates it: flat has no device tree to find an unmodelled device in, and
-    panels upgrade to v1.0 and stay there, so adoption operates in the schema
-    that is the terminus.
+    Empty for every adapter that does not answer the question.
 
     A defaulted snapshot field rather than a `SchemaAdapter` member, on purpose.
     The protocol derives its required members from itself, so a new member is
@@ -1628,9 +1619,6 @@ class SpanPanelSnapshot:
     A defaulted snapshot field rather than a protocol member for exactly the
     reason `adopted_devices` gives -- a required member would fail at
     *discovery*, taking down every install whose adapter lags by one release.
-
-    schema_0 leaves it empty: flat has no device tree to find a declared-but
-    -unmapped property in, and panels upgrade to v1.0 and stay there.
     """
 
     pcs: SpanPcsSnapshot | None = None
@@ -1669,10 +1657,9 @@ class SpanPanelSnapshot:
     position and otherwise discarded, so no consumer could compute this for
     itself.
 
-    Defaults `True`, and the default is a fact rather than an optimism: flat
-    firmware predates enclosure chaining and publishes no way to express it, so a
-    flat panel's lugs are its service entrance. schema_0 leaves it alone for that
-    reason.
+    Defaults `True`, and the default is a fact rather than an optimism: firmware
+    that predates enclosure chaining publishes no way to express it, so such a
+    panel's lugs are its service entrance.
 
     `None` while the lugs declare `connection/fed-by-device-id` and have not
     published it: the feed may yet name a device, so neither answer is known.
@@ -1714,8 +1701,7 @@ class SpanPanelSnapshot:
     """The eBus data model version the panel publishes, from its `info/data-model-version`. v1.0 only.
 
     The same value the client dispatches the panel to its adapter by, as
-    published. `None` where the panel has not published it, and on the flat
-    schema, which declares none.
+    published. `None` where the panel has not published it.
     """
     structure_fingerprint: str | None = None
     """A digest of the panel's declared structure: which devices its tree holds and what each declares. v1.0 only.
@@ -1733,8 +1719,8 @@ class SpanPanelSnapshot:
     of a tree still arriving.
 
     Opaque: compare it for equality, never parse it. `None` on a snapshot no
-    adapter has filled in: the flat schema's, one from an adapter that
-    predates the field, a snapshot built by hand.
+    adapter has filled in: one from an adapter that predates the field, or a
+    snapshot built by hand.
     """
 
 

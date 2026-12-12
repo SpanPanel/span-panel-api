@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import parent_child_tree, replay
 from reference_payloads.synthetic_trees import PANEL_ID, SyntheticDevice, circuit_fed_battery, panel, tree, without_values
 from span_panel_api import SpanPanelSnapshot
-from span_panel_api_schema_0 import SchemaZeroAdapter
 
 _REFERENCE_PANEL = "example-40t-001"
 
@@ -53,9 +51,3 @@ def test_a_battery_behind_the_upstream_lugs_keeps_their_link() -> None:
 
     assert battery.connected is True
     assert battery.feed_circuit_id is None
-
-
-def test_a_flat_panel_names_no_feeding_circuit() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert snapshot.battery.feed_circuit_id is None

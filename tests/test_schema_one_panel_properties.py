@@ -18,7 +18,6 @@ from typing import get_args
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import devices_from_tree, replay
 from reference_payloads.synthetic_trees import (
     PANEL_ID,
@@ -32,7 +31,6 @@ from reference_payloads.synthetic_trees import (
 )
 from span_panel_api import PROTECTION_FUNCTIONS, ProtectionFunction, SpanPanelSnapshot
 from span_panel_api.models import FieldMetadata
-from span_panel_api_schema_0 import SchemaZeroAdapter
 from span_panel_api_schema_1.const import SITE_PROPERTIES
 from span_panel_api_schema_1.field_metadata import build_field_metadata
 
@@ -258,22 +256,3 @@ def test_a_site_property_on_any_node_never_becomes_a_reading(property_id: str) -
     assert not [row for row in snapshot.extension_properties if row.property_id == property_id]
     adopted = {row.property_id for device in snapshot.adopted_devices for row in device.properties}
     assert adopted == {"label"}
-
-
-def test_a_flat_panel_reports_none_of_them() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert (snapshot.busbar_current_a, snapshot.frequency_hz, snapshot.upstream_protection_rating_a) == (
-        None,
-        None,
-        None,
-    )
-    assert (
-        snapshot.service_rating_a,
-        snapshot.feedthrough_feeds_role,
-        snapshot.lugs_fed_by_device_type,
-        snapshot.data_model_version,
-    ) == (None, None, None, None)
-    assert all(
-        (circuit.nominal_voltage_v, circuit.protection_functions) == (None, None) for circuit in snapshot.circuits.values()
-    )

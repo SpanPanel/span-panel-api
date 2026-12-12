@@ -12,11 +12,9 @@ from typing import get_args
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import replay
 from reference_payloads.synthetic_trees import PANEL_ID, hosted_circuit, panel, tree, without_values
 from span_panel_api import FEEDS_ROLES, FeedsRole, SpanPanelSnapshot
-from span_panel_api_schema_0 import SchemaZeroAdapter
 
 
 def _snapshot(role: str | None) -> SpanPanelSnapshot:
@@ -57,9 +55,3 @@ def test_a_solar_role_keeps_the_circuit_a_circuit() -> None:
     assert snapshot.circuits["c-1"].feeds_role == "SOLAR"
     assert snapshot.circuits["c-1"].device_type == "circuit"
     assert snapshot.pv_inverters == {}
-
-
-def test_a_flat_panel_reports_no_role() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert all(circuit.feeds_role is None for circuit in snapshot.circuits.values())

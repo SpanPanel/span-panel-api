@@ -16,16 +16,11 @@ sibling device declared the same quantity differently; `meter/active-power`
 labelled `kW` while the values were watts, a 1000x error that shipped. That is
 what this makes mechanical.
 
-**Both producers are the subject.** The v1.0 side declares its capability nodes
-on the wire, so the catalog for a property is whatever the node's `$type` names.
-The flat schema document has no capability nodes at all — it predates them — so
-its properties are joined to the catalogued vocabulary through the one thing the
-two adapters already agree on: the snapshot field path each fills. The join is
-required to agree on the property *name* as well, so a pre-catalog **rename**
-(`dipole` for `breaker/poles`, `l1-voltage` for `meter/voltage-a`) is left out
-rather than reported as a datatype divergence. A rename is a major-version event
-under the eBus contract and is handled by having two adapters; it is not a
-mislabel.
+**The producer is the reference capture.** A v1.0 panel declares its
+capability nodes on the wire, so the catalog for a property is whatever the
+node's `$type` names. (The flat schema document that carried the `kW` mislabel
+was surveyed here too, joined through the snapshot field paths, until the flat
+adapter was retired in 3.11.0.)
 
 **The register is not a suppression list.** An entry is a human saying "SPAN
 ships this, we have looked at it, and we compensate" — with what the wire says,
@@ -44,9 +39,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from reference_payloads import bootstrap as flat_payloads
 from reference_payloads import schema_one as tree_payloads
-from span_panel_api_schema_0.field_metadata import _PROPERTY_FIELD_MAP as _FLAT_FIELD_MAP
 from span_panel_api_schema_1.catalog import (
     CATALOGUED_CONCRETE_UNITS,
     UNIT_FAMILIES,
@@ -59,21 +52,13 @@ from span_panel_api_schema_1.catalog import (
     unclassified_units,
     unit_agrees,
 )
-from span_panel_api_schema_1.const import NODE_CONNECTION, NODE_METER
+from span_panel_api_schema_1.const import NODE_METER
 from span_panel_api_schema_1.description import nodes as declared_nodes, optional_str, properties as declared_properties
-from span_panel_api_schema_1.field_metadata import (
-    _DOWNSTREAM_LUGS_CONNECTION_FIELDS,
-    _DOWNSTREAM_LUGS_FIELDS,
-    _PROPERTY_FIELD_MAP as _ONE_FIELD_MAP,
-    _UPSTREAM_LUGS_CONNECTION_FIELDS,
-    _UPSTREAM_LUGS_FIELDS,
-)
 
 _SPEC = Path(__file__).parent.parent / "packages" / "schema-1" / "spec"
 _CATALOGS = _SPEC / "catalogs"
 
 REFERENCE_TREE = "reference-tree"
-FLAT_SCHEMA = "flat-schema"
 
 
 # ---------------------------------------------------------------------------
@@ -86,8 +71,8 @@ class Acknowledged:
     """One divergence a human has read and decided to live with.
 
     `observed_in` is part of what is checked, not annotation. A divergence that
-    moves between producers — flat's mislabel being fixed while a v1.0 capture
-    starts showing it — is a different situation than the one that was recorded,
+    moves between producers — fixed in one capture while another starts
+    showing it — is a different situation than the one that was recorded,
     and an entry that went on covering it would be exactly the suppression this
     register is not.
 
@@ -101,20 +86,6 @@ class Acknowledged:
 
 
 _REGISTER: dict[Divergence, Acknowledged] = {
-    Divergence("meter", "active-power", Divergent.UNIT, "kW", "W"): Acknowledged(
-        observed_in=(FLAT_SCHEMA,),
-        reason=(
-            "The flat schema document labels circuit active power `kW`; real panels publish watts, "
-            "and following the label reintroduces the 1000x error 1eef0dc removed after checking "
-            "against hardware. The consumer reads it as W deliberately -- "
-            "`test_circuit_active_power_unit_still_disagrees_with_the_schema` in "
-            "test_schema_provenance.py holds that side of it, against the schema. This line holds "
-            "the other side, against the catalog, which is what makes the disagreement a measured "
-            "fact about two producers rather than a comment in one test. v1.0 declares `W` and does "
-            "not carry the defect, which is why only the flat producer is observed here."
-        ),
-        recorded="2026-08-20",
-    ),
     Divergence("info", "model", Divergent.DATATYPE, "enum", "string"): Acknowledged(
         observed_in=(REFERENCE_TREE,),
         reason=(
@@ -235,61 +206,6 @@ def _wire_descriptions(tree: Mapping[str, Mapping[str, str]]) -> list[dict[str, 
 
 
 # ---------------------------------------------------------------------------
-# The flat producer, joined to the catalogued vocabulary
-# ---------------------------------------------------------------------------
-
-
-def _catalogued_spellings() -> dict[str, set[tuple[str, str]]]:
-    """Snapshot field path -> the `(capability, property)` v1.0 fills it from.
-
-    Derived from the v1.0 metadata table plus the lugs tables, meter and
-    connection, which is every route the parser has to a field path. Restating it would let the join
-    go on describing a mapping the parser had moved.
-    """
-    spellings: dict[str, set[tuple[str, str]]] = {}
-    rows = [(node, property_id, path) for _, node, property_id, path in _ONE_FIELD_MAP]
-    rows += [(NODE_METER, property_id, path) for property_id, path in _UPSTREAM_LUGS_FIELDS + _DOWNSTREAM_LUGS_FIELDS]
-    rows += [
-        (NODE_CONNECTION, property_id, path)
-        for property_id, path in _UPSTREAM_LUGS_CONNECTION_FIELDS + _DOWNSTREAM_LUGS_CONNECTION_FIELDS
-    ]
-    for node, property_id, path in rows:
-        spellings.setdefault(path, set()).add((node, property_id))
-    return spellings
-
-
-def _flat_declared() -> list[Declared]:
-    """The flat schema document's properties, under their catalogued capability.
-
-    The flat document is a real producer — captured from a panel on
-    `spanos2/r202603/05` — and it is where the one mislabel this whole check
-    exists for actually lives. It cannot be read the way a v1.0 tree is: it
-    declares properties per *device type*, with no capability node to look a
-    catalog up by.
-
-    So the capability comes from the snapshot field the two adapters agree the
-    property fills, and the join is admitted only when both sides spell the
-    property the same. That second condition is what keeps this honest. Fifteen
-    flat properties reach a catalogued property under a *different* name --
-    `dipole` for `breaker/poles`, `software-version` for `info/firmware-version`,
-    `shed-priority` for `load-shed/priority` -- and every one of those is a
-    rename rather than a mislabel. Comparing across a rename would report
-    `dipole`'s `boolean` against `poles`'s `integer` as a divergence, when what
-    it really shows is that flat asks a yes/no question where v1.0 publishes a
-    count.
-    """
-    spellings = _catalogued_spellings()
-    declared: list[Declared] = []
-    for device_type, properties in flat_payloads.homie_schema_types().items():
-        for property_id, definition in _objects(properties).items():
-            for path in (p for kind, name, p in _FLAT_FIELD_MAP if kind == device_type and name == property_id):
-                for capability, catalogued_name in sorted(spellings.get(path, set())):
-                    if catalogued_name == property_id:
-                        declared.append(Declared(capability, property_id, declaration(definition)))
-    return declared
-
-
-# ---------------------------------------------------------------------------
 # The survey
 # ---------------------------------------------------------------------------
 
@@ -298,7 +214,6 @@ def _surface() -> dict[str, list[Declared]]:
     """Every declaration this check judges, by producer."""
     return {
         REFERENCE_TREE: [d for description in _reference_descriptions() for d in _from_description(description)],
-        FLAT_SCHEMA: _flat_declared(),
     }
 
 
@@ -416,7 +331,7 @@ def test_every_acknowledgement_justifies_itself() -> None:
     assert not undated, f"acknowledgements with no ISO date: {undated}"
 
     misfiled = sorted(
-        str(divergence) for divergence, entry in _REGISTER.items() if set(entry.observed_in) - {REFERENCE_TREE, FLAT_SCHEMA}
+        str(divergence) for divergence, entry in _REGISTER.items() if set(entry.observed_in) - {REFERENCE_TREE}
     )
     assert not misfiled, f"acknowledgements naming a producer this check does not survey: {misfiled}"
 
@@ -576,26 +491,6 @@ def test_every_producer_contributes_a_compared_surface() -> None:
     assert len(compared) >= 55, f"only {len(compared)} catalogued properties are being compared; the readers have narrowed"
 
 
-def test_the_flat_join_still_reaches_the_known_mislabel() -> None:
-    """The flat producer is joined through two metadata tables, and both move.
-
-    If either table drops the row that carries `circuit.instant_power_w`, the
-    join goes quiet and the `kW` mislabel stops being compared — with the
-    register entry still sitting there, describing a divergence nothing looks
-    for any more. `test_every_acknowledgement_still_describes_a_real_divergence`
-    would catch that as a stale entry, but it would read as good news rather
-    than as a broken join, so the join is asserted on its own.
-    """
-    joined = {(entry.capability, entry.property_id) for entry in _flat_declared()}
-    assert ("meter", "active-power") in joined, "the flat schema's circuit active-power no longer reaches the meter catalog"
-
-    respellings = {("breaker", "poles"), ("meter", "voltage-a"), ("info", "firmware-version"), ("load-shed", "priority")}
-    assert not (joined & respellings), (
-        "the flat join now compares across a rename. A pre-catalog spelling of a catalogued property "
-        "is an adapter concern, not a mislabel, and comparing across it invents divergences."
-    )
-
-
 def test_every_captured_node_names_a_capability() -> None:
     """`_from_description` skips a node whose `$type` names no capability.
 
@@ -617,7 +512,7 @@ def test_a_relabelled_unit_in_a_capture_is_reported() -> None:
     """Mutation proof, on the exact shape of the defect this exists to catch.
 
     A capture is copied, one circuit's `meter/active-power` is relabelled `kW`
-    the way the flat schema has it, and the survey is re-run over the copy. The
+    the way the flat schema document had it, and the survey is re-run over the copy. The
     real captures are untouched — the point is that the reader, not a fixture,
     is what notices.
     """
@@ -637,12 +532,7 @@ def test_a_relabelled_unit_in_a_capture_is_reported() -> None:
     mislabel = Divergence("meter", "active-power", Divergent.UNIT, "kW", "W")
     assert mislabel in reported, f"a relabelled unit was not reported; found {sorted(str(d) for d in reported)}"
     assert reported[mislabel] == frozenset({REFERENCE_TREE}), "the finding names the wrong producer"
-
-    assert mislabel in _REGISTER, "the register happens to carry this one, from the flat schema"
-    assert _REGISTER[mislabel].observed_in == (FLAT_SCHEMA,), (
-        "which is why the same divergence arriving from a v1.0 capture fails "
-        "test_every_acknowledgement_names_the_producers_that_still_show_it rather than passing quietly"
-    )
+    assert mislabel not in _REGISTER, "nothing acknowledges it, so arriving from a capture it would fail the survey"
 
 
 def test_a_relabelled_datatype_in_a_capture_is_reported() -> None:

@@ -12,12 +12,10 @@ from typing import get_args
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import devices_from_tree, replay
 from reference_payloads.synthetic_trees import PANEL_ID, SyntheticDevice, hosted_circuit, panel, tree, without_values
 from span_panel_api import ConnectionPoint, SpanCircuitSnapshot
 from span_panel_api.models import CONNECTION_POINTS, FieldMetadata
-from span_panel_api_schema_0 import SchemaZeroAdapter
 from span_panel_api_schema_1.field_metadata import build_field_metadata
 
 
@@ -112,13 +110,3 @@ def test_an_undeclared_optional_field_has_no_metadata_rather_than_a_gap() -> Non
 
     for path in ("circuit.tags", "circuit.locations", "circuit.dedicated", "circuit.connection_point"):
         assert path not in metadata
-
-
-def test_a_flat_panel_reports_none_of_them() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert all(
-        (circuit.poles, circuit.tags, circuit.locations, circuit.dedicated, circuit.connection_point)
-        == (None, None, None, None, None)
-        for circuit in snapshot.circuits.values()
-    )

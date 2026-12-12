@@ -64,26 +64,23 @@ Nothing in `test_schema_one_conformance.py` skips any more, and that is now a pr
 uv run pytest tests/ -q -rs
 ```
 
-The only skips to expect anywhere are in `test_live_flat_differential.py`, which needs a live panel capture that is deliberately gitignored (see `scripts/capture_live_flat.py`); those are flat-firmware differentials and are not part of schema_1 work.
+Nothing anywhere in the suite is expected to skip.
 
 The lesson that produced this is worth keeping, because it cost us twice. The reference tree was captured once, nothing recorded what made it, and three emitter releases went by while this repository asserted a producer defect as fact across roughly thirty
-test files. Then on 2026-08-20 `tests/fixtures/flat_wire.json` did the same thing from the other side: taken at simulator v1.0.15 and described as frozen, while 1.0.16 made an EVSE's node id its drive serial and forced it lower-case. A capture is only
-evidence if something mechanical can still reproduce it — which is now true of the parent/child capture and, because that producer is not a distribution, still only a written commit note for the flat one.
+test files. Then on 2026-08-20 the flat adapter's wire capture did the same thing from the other side: taken at simulator v1.0.15 and described as frozen, while 1.0.16 made an EVSE's node id its drive serial and forced it lower-case. A capture is only
+evidence if something mechanical can still reproduce it — which is now true of the parent/child capture.
 
 ### Regenerating a vendored capture
 
-Two scripts, one per producer, and neither is run automatically — a capture is a deliberate act.
+One script, and it is not run automatically — a capture is a deliberate act.
 
 | Artifact                                                                         | Producer         | Script                                      |
 | -------------------------------------------------------------------------------- | ---------------- | ------------------------------------------- |
-| `tests/fixtures/flat_wire.json`                                                  | `simulator`      | `scripts/capture_flat_reference.py`         |
 | `packages/schema-1/src/span_panel_api_schema_1/reference/parent_child_tree.json` | `ebus-panel-sim` | `scripts/capture_parent_child_reference.py` |
 
-The two are not run the same way, and the difference is the whole change. `capture_parent_child_reference.py` runs from this repository with this environment, because its producer is installed here; it writes over the shipped capture by default, and its
-`capture()` function is what the suite re-runs. `capture_flat_reference.py` still runs from the flat simulator's own checkout, named by `SIMULATOR_DIR`, because that producer is not published as a distribution and caps a dependency this repo installs
-above.
+`capture_parent_child_reference.py` runs from this repository with this environment, because its producer is installed here; it writes over the shipped capture by default, and its `capture()` function is what the suite re-runs.
 
-Both substitute the transport rather than reassembling the emitter, because a capture taken through different wiring than a real panel uses is a capture of the wiring.
+It substitutes the transport rather than reassembling the emitter, because a capture taken through different wiring than a real panel uses is a capture of the wiring.
 
 The parent/child capture's input is committed too, as `scripts/reference_panel.yaml`, in exactly one place — a capture whose input is not in the tree is the same class of problem as one whose producer is not recorded. That manifest is a synthetic
 `example-*` panel that mirrors the emitter's own `examples/forty_tab_minimal.yaml` key for key and marks its two deliberate divergences at the head of the file: spec-legal shed priorities in place of a value the emitter degrades to `UNKNOWN`
@@ -94,12 +91,12 @@ one thing a recapture may change without the suite calling it a wire change.
 
 ### Where the captures live: package data, deliberately
 
-Each capture ships inside the adapter that parses it — `span_panel_api_schema_1/reference/parent_child_tree.json` and `span_panel_api_schema_0/reference/homie_schema.json` — and `tests/reference_payloads/` holds only the loaders, which read them through
-`importlib.resources`.
+The capture ships inside the adapter that parses it — `span_panel_api_schema_1/reference/parent_child_tree.json` — and `tests/reference_payloads/` holds only the loaders, which read it through `importlib.resources`. The flat schema document, which
+`span-panel-api-schema-0` shipped the same way until it was retired in 3.11.0, is now a test fixture under `tests/fixtures/v2/`.
 
-No runtime path in either distribution opens them. They ship anyway, because the cost of not shipping them is paid downstream: the integration was vendoring copies and then maintaining a provenance guard to keep the copies honest, which is more machinery
-than 59 KB in two wheels. This reverses the 3.1.0 decision (#166, issue #162), whose reasoning — that no runtime consumer reads them — was true and turned out not to be the deciding cost. `tests/test_packaging.py` and a CI step over the built wheels both
-assert each adapter carries its capture; the bootstrap carries neither, since it parses nothing.
+No runtime path opens it. It ships anyway, because the cost of not shipping it is paid downstream: the integration was vendoring copies and then maintaining a provenance guard to keep the copies honest, which is more machinery than the bytes in the wheel.
+This reverses the 3.1.0 decision (#166, issue #162), whose reasoning — that no runtime consumer reads them — was true and turned out not to be the deciding cost. `tests/test_packaging.py` and a CI step over the built wheels both assert the adapter carries
+its capture; the bootstrap carries none, since it parses nothing.
 
 ### The producer is the specification, executable
 
@@ -133,8 +130,7 @@ It is a record rather than a check. The emitter ships no `.ebus-spec.json` in it
 producer declares for a property agree with the catalog's definition of it?** Agreement is silence. Disagreement is a finding, and it is never resolved silently in either direction — do not change a wire reader to agree with the catalog, and do not assume
 the catalog is right. Both have been wrong.
 
-Four producers are surveyed: the two vendored simulator captures, the reference parent/child tree, and the flat schema document captured from a live panel. The flat document has no capability nodes, so its properties reach the catalogued vocabulary through
-the snapshot field path both adapters' metadata tables name — and only where the two spell the property identically, so a pre-catalog **rename** (`dipole` for `breaker/poles`) is left out rather than reported as a divergence.
+The reference parent/child tree is the producer surveyed. The flat schema document was surveyed too, joined to the catalogued vocabulary through the snapshot field paths, until the flat adapter was retired in 3.11.0.
 
 When a finding is real, record it in `_REGISTER` with what the wire says, what the catalog says, which producers show it, a reason, and a date. That is a human saying "SPAN ships this and we compensate", and it fails in both directions like every other
 baseline here: a new divergence fails until somebody records it, and a **recorded divergence that has disappeared fails until its line is removed**. The second direction is what makes the register self-cleaning when a firmware or a catalog is fixed, and it
@@ -153,9 +149,6 @@ the declared `unit`, and whether a value has been published for it. Never the va
 
 It is additive by construction. There is no new `SchemaAdapter` member and no `ADAPTER_CONTRACT` bump: `_derive_required_members` makes every public protocol member required of every adapter distribution, so adding one would reject every built wheel. An
 adapter that emits no such rows is indistinguishable from one built before the namespace existed.
-
-The flat adapter emits none, deliberately. Its metadata comes from the REST `types` document, which the migration guide describes as the superset across all hardware rather than what one panel has — so "declared and unaddressed" there would describe the
-schema document and could not answer the question this exists to ask.
 
 **The report is only as good as the enumerations behind it, so they are proved rather than trusted.** The adapter decides "addressed" from four tables: `_PROPERTY_FIELD_MAP`, the lugs direction tables, the charge-limit resolution, and
 `_CONSUMED_WITHOUT_A_ROW` — the properties the snapshot mapper reads that carry no metadata row because they are identity, topology, or a qualifier rather than a reading. A stale entry in the last of those fails _silently_, by keeping a property out of the
@@ -178,7 +171,7 @@ escape written out (`\n`, `\u00b0`) is a boundary before an identifier, as a bac
 The module and `_Sweep` docstrings in `tree_export.py` hold the rules; change them there.
 
 It is optional, like the discovery rows: `TreeExportingAdapter` is a separate `runtime_checkable` protocol, not a `SchemaAdapter` member, so no `ADAPTER_CONTRACT` bump and no adapter distribution is rejected. `SpanMqttClient.masked_tree()` returns `None`
-for an adapter that does not offer it, which includes the flat adapter, and before the root device has described itself.
+for an adapter that does not offer it, and before the root device has described itself.
 
 ## Devices this library models nothing for
 
@@ -252,7 +245,7 @@ already follow: presence in the tree is the signal, and there is no flag to cons
 
 ### Additive by construction
 
-`adopted_devices` defaults to `()`. schema_0 never populates it — flat has no device tree to find an unmodelled device in, and panels upgrade to v1.0 and stay there, so adoption operates in the schema that is the terminus.
+`adopted_devices` defaults to `()`, so an adapter with no device tree to find an unmodelled device in leaves it empty without doing anything.
 
 A defaulted snapshot field rather than a `SchemaAdapter` member, deliberately: the protocol derives its required members from itself, so a member there would be required of every adapter package and would invalidate built adapter wheels.
 `ADAPTER_CONTRACT_VERSION` does not move.
@@ -326,7 +319,7 @@ uv sync --all-packages
 uv build --all-packages
 
 # Build just one
-uv build --package span-panel-api-schema-0
+uv build --package span-panel-api-schema-1
 ```
 
 ## Releasing

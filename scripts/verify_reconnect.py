@@ -23,23 +23,26 @@ Two outages are exercised, because the client recovers from them differently:
              its paho client and the transport swaps in a *fresh* parser.
              Recovery then comes entirely from retained state.
 
-Usage — flat schema against the SPAN simulator (TLS, real CA re-fetch):
+Usage — against a panel or an emulator serving one (TLS, real CA re-fetch); the
+schema is read from the panel and the adapter chosen by entry point:
 
     uv run python scripts/verify_reconnect.py \
-        --serial sim-40t-001 \
+        --serial <serial> \
         --panel-host 127.0.0.1 --panel-http-port 8081 \
         --broker-host 127.0.0.1 --broker-port 18883 \
         --broker-username span --broker-password <password>
 
-Usage — parent/child schema against a plain broker seeded from the captured
-tree. schema_1 registers no entry point yet, so its factory is named outright:
+Usage — against a plain broker seeded from the captured tree, with no panel
+behind it, so the data-model version is given outright:
 
     uv run python scripts/verify_reconnect.py \
         --serial example-40t-001 \
         --broker-host 127.0.0.1 --broker-port 1883 --no-tls \
         --data-model-version 1.0 \
-        --adapter span_panel_api_schema_1:SchemaOneAdapter \
         --seed packages/schema-1/src/span_panel_api_schema_1/reference/parent_child_tree.json
+
+`--adapter module:attribute` names an adapter factory outright instead, for one
+that is not installed as an entry point.
 
 Exits non-zero if any check fails.
 """
@@ -372,7 +375,7 @@ async def seed_broker(fixture: Path, host: str, port: int, stop: asyncio.Event) 
     reconnecting client replays, and the ticking meters are what proves live
     traffic resumed rather than merely the burst arriving.
     """
-    # Imported here so the flat path needs no seeder.
+    # Imported here so a run against a panel needs no seeder.
     import paho.mqtt.client as paho
     from paho.mqtt.enums import CallbackAPIVersion
 
@@ -390,7 +393,9 @@ async def seed_broker(fixture: Path, host: str, port: int, stop: asyncio.Event) 
         for device_id, topics in tree.items()
         if "meter/active-power" in topics
     ]
-    print(f"seeded {sum(len(t) for t in tree.values())} retained topics for {len(tree)} devices, ticking {len(meters)} meters")
+    print(
+        f"seeded {sum(len(t) for t in tree.values())} retained topics for {len(tree)} devices, ticking {len(meters)} meters"
+    )
 
     tick = 0
     while not stop.is_set():
@@ -412,9 +417,8 @@ async def seed_broker(fixture: Path, host: str, port: int, stop: asyncio.Event) 
 def _load_factory(spec: str) -> Callable[[str, V2HomieSchema], SchemaAdapter]:
     """Resolve a ``module:attribute`` adapter factory.
 
-    Needed while an adapter is deliberately unregistered: schema_1 ships no
-    entry point until it has run against real hardware, so its factory has to
-    be named to be exercised.
+    For an adapter that is not installed as an entry point, such as one under
+    development, whose factory has to be named to be exercised.
     """
     module_name, _, attribute = spec.partition(":")
     if not attribute:

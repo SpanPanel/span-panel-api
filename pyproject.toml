@@ -183,18 +183,12 @@ include = [
 
 [tool.ruff]
 line-length = 125
-# `scripts/` is excluded file by file rather than as a directory, so that a new
-# script is linted by default and only the ones written before that was true are
-# grandfathered out. `capture_parent_child_reference.py` is the one in scope: it
-# produces a fixture the whole schema_1 suite is written against, and the rest are
-# hand-run tools.
+# Every script is linted and formatted like the library; `print` is the one
+# allowance, below. `force-exclude` applies this list to paths named on the
+# command line too, as pre-commit and CodeFactor's Ruff name them, so a file is
+# excluded the same way however ruff is reached.
+force-exclude = true
 exclude = [
-    "scripts/coverage.py",
-    "scripts/format_markdown.py",
-    "scripts/test_live_auth.py",
-    "scripts/validate_lug_derivation/",
-    "scripts/verify_adapterless_install.py",
-    "scripts/verify_reconnect.py",
     ".*_cache/",
     "dist/",
     "venv/",
@@ -204,10 +198,10 @@ exclude = [
 [tool.ruff.lint.per-file-ignores]
 # Exclude tests from ALL linting checks (formatting still applies)
 "tests/**/*.py" = ["ALL"]
-# Its whole output is a report on stdout naming the producer, the device count and
-# where the capture landed, which is what an operator reads to decide whether to
-# adopt it. T20 is right for the library and wrong for a hand-run tool.
-"scripts/capture_parent_child_reference.py" = ["T201"]
+# A hand-run tool's whole output is its report on stdout: what the capture script
+# produced and where it landed, which checks the verifiers passed. T20 is right
+# for the library and wrong for these.
+"scripts/**/*.py" = ["T201"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -271,14 +265,12 @@ mypy_path = "src:tests"
 # further; `warn_return_any` does not police that for you (a union or a
 # `yield from` passes it), so keep it to that shape.
 untyped_calls_exclude = ["paho.mqtt.matcher"]
-# Excluded by name for the reason `[tool.ruff]` gives above: the capture script is
-# checked like the library, and the hand-run tools written before that was expected
-# are not.
+# The hand-run tools written before scripts were type-checked are excluded by
+# name, so a new script is checked by default; the capture script is checked like
+# the library.
 exclude = [
     "scripts/coverage.py",
     "scripts/format_markdown.py",
-    "scripts/test_live_auth.py",
-    "scripts/validate_lug_derivation/",
     "scripts/verify_adapterless_install.py",
     "scripts/verify_reconnect.py",
     "tests/",

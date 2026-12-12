@@ -32,7 +32,7 @@ def main() -> None:
     #    ModuleNotFoundError, because mqtt/__init__ and mqtt/client both reached
     #    into the flat parser at module scope.
     try:
-        import span_panel_api  # noqa: F401
+        import span_panel_api
         from span_panel_api.mqtt.client import SpanMqttClient
     except ModuleNotFoundError as exc:
         _fail(f"bootstrap import reaches an adapter package: {exc}")
@@ -100,7 +100,9 @@ def main() -> None:
     else:
         _fail("building a parser for a flat panel did not raise")
 
-    print(f"OK: span-panel-api {span_panel_api.__version__} imports, fails by name with no adapter installed, and refuses flat")
+    print(
+        f"OK: span-panel-api {span_panel_api.__version__} imports, fails by name with no adapter installed, and refuses flat"
+    )
 
 
 if __name__ == "__main__":

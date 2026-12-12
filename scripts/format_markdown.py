@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Script to format markdown files using Prettier."""
 
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
 
 
 def main() -> None:

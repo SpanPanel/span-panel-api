@@ -38,16 +38,14 @@ repos:
     hooks:
       # Run formatter first - exclude tests to avoid conflicts with black
       #
-      # `scripts/` is excluded except for `capture_parent_child_reference.py`, which
-      # produces the fixture the schema_1 suite is written against and is held to the
-      # library's standard; the hand-run tools beside it are not. `pyproject.toml`
-      # names the same exclusions for a bare `ruff check .`.
+      # `scripts/` is formatted and linted like the library (black skips it, so
+      # ruff-format is its only formatter); `pyproject.toml` allows `print` there.
       - id: ruff-format
-        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|scripts/(?!capture_parent_child_reference\.py$).*|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
-      # Then linter - exclude tests and the hand-run scripts from strict linting
+        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
+      # Then linter - exclude tests from strict linting
       - id: ruff-check
         args: ['--fix']
-        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|scripts/(?!capture_parent_child_reference\.py$).*|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
+        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
 
   # Black for line length handling and test file formatting
   - repo: https://github.com/psf/black

@@ -1,6 +1,6 @@
 [project]
 name = "span-panel-api"
-version = "3.10.0"
+version = "3.11.0"
 description = "A client library for SPAN Panel API"
 authors = [
     {name = "SpanPanel"}
@@ -81,7 +81,11 @@ dependencies = [
 # Raised to 1.6.0 for 3.10.0: a 1.5.x adapter is still accepted, but it leaves
 # every field this bootstrap adds at its default, `batteries` empty and the
 # structure fingerprint `None`, and 1.6.0 is the adapter that fills them.
-schema-1 = ["span-panel-api-schema-1>=1.6.0"]
+# Raised to 1.7.0 for 3.11.0, for the reason 1.1.0 was: `SchemaAdapter` gained
+# `structural_generation`, which the readiness gate waits on, and
+# `_derive_required_members` makes it mandatory, so a 1.6.x adapter is rejected
+# at discovery. The two must move together.
+schema-1 = ["span-panel-api-schema-1>=1.7.0"]
 
 [project.urls]
 Homepage = "https://github.com/SpanPanel/span-panel-api"

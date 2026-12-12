@@ -973,7 +973,7 @@ wheels = [
 
 [[package]]
 name = "span-panel-api"
-version = "3.10.0"
+version = "3.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -1039,7 +1039,7 @@ dev = [
 
 [[package]]
 name = "span-panel-api-schema-1"
-version = "1.6.0"
+version = "1.7.0"
 source = { editable = "packages/schema-1" }
 dependencies = [
     { name = "ebus-sdk" },

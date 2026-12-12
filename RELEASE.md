@@ -108,9 +108,11 @@ There is no "release everything" button, and that is intentional — the distrib
 To release the whole workspace:
 
 1. Bump every manifest that changed, in one branch, with its changelog entry.
-2. If the bootstrap's version moved and adapters need the new floor, update `span-panel-api>=…` in each adapter manifest **in the same branch**. Do not release an adapter whose floor points at a bootstrap version that is not yet on PyPI.
+2. If the bootstrap's version moved and adapters need the new floor, update `span-panel-api>=…` in each adapter manifest **in the same branch**. Do not release an adapter whose floor points at a bootstrap version that is not yet on PyPI, unless the
+   bootstrap's extra also floors on this adapter's new version: then the floors name each other, and step 4's last case puts the adapter first.
 3. Merge and let CI go green.
-4. Cut the releases so that **a distribution whose floor names another's new version goes after it**. PyPI accepts them in any order, but this one means there is never a window in which a distribution is installable and what it requires is not.
+4. Cut the releases so that **a distribution whose floor names another's new version goes after it**, except where the floors name each other (the last case below). PyPI accepts them in any order, but this one means there is never a window in which a
+   distribution is installable and what it requires is not.
 
    - When the adapters' floors on `span-panel-api` move to the new bootstrap, cut the **bootstrap first**, then each adapter:
 
@@ -121,7 +123,9 @@ To release the whole workspace:
 
    - When the bootstrap raises its extras' floors (`span-panel-api-schema-1>=…`) to adapter versions not yet on PyPI, cut **those adapters first**, then the bootstrap. Released first, the bootstrap would leave `span-panel-api[schema-1]` at the new version
      unresolvable until the adapter arrives.
-   - Never let the two floors name each other's new versions in one release: neither could go first. An adapter that needs nothing from the new bootstrap keeps its floor where it is.
+   - When both floors move in one release, each naming the other's new version, cut **the adapter first**. Its floor on the bootstrap is a hard dependency, so until the bootstrap arrives a resolver keeps the adapter users already have. The bootstrap's
+     floor on the adapter binds only through its extra, so a bootstrap released first could be installed on its own beside an older adapter it refuses at discovery. An adapter that needs nothing from the new bootstrap keeps its floor where it is, which
+     avoids the case altogether.
 
 5. Verify from PyPI rather than from CI — see below.
 

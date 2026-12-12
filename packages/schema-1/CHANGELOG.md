@@ -9,6 +9,20 @@ number. A release here means this parser changed, never that the panel did.
 
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the last public release, never against the beta before it.
 
+## [1.7.0]
+
+Requires `span-panel-api` **3.11.0 or newer**, whose `schema-1` extra requires this release in turn.
+
+### Added
+
+- **The adapter answers `structural_generation()`**, a count of the tree events the eBus Controller reports to it (a device's first `$state`, a change of its `$state`, a `$description`, a removal), which the `span-panel-api` 3.11.0 readiness gate waits on
+  to hold still.
+- **A charger's `SpanEvseSnapshot.device_id` is filled** with its Homie device id, whichever of its device id or serial keys it in `evse`.
+
+### Fixed
+
+- **A charger's declared serial is waited for before the first snapshot, as a battery's is**, for up to two seconds after every circuit name and firmware version has arrived, so a serial that lands late no longer leaves the charger keyed by its device id.
+
 ## [1.6.0]
 
 Requires `span-panel-api` **3.10.0 or newer**, whose models define `ConnectionPoint` and whose snapshots carry the fields this parser now fills.

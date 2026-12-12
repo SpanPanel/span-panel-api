@@ -442,8 +442,9 @@ def harmonised_evse_keys(evse_devices: Sequence[DiscoveredDevice]) -> dict[Disco
     live panel in SpanPanel/span#214: the reporter's topic is
     `ebus/5/<panel-serial>/<drive-serial>`, their diagnostics show the snapshot keyed
     `"evse": {"<drive-serial>": ...}`, and the whole thread turns on that node id being
-    what the `unique_id` is built from. `schema_0` writes `result[node_id]` verbatim,
-    so against firmware it is already serial-keyed without knowing it.
+    what the `unique_id` is built from. The flat adapter, retired in 3.11.0, wrote
+    `result[node_id]` verbatim, so against firmware it was serial-keyed without
+    knowing it.
 
     v1.0 names the same device `<panel>-<serial>`, the proxied form, so stripping to
     the serial reproduces flat's key exactly. The proxy model prescribes the same

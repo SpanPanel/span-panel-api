@@ -2,16 +2,16 @@
 
 Captures of what a panel actually serves, read by this repository's test suite through `reference_payloads.bootstrap` and `reference_payloads.schema_one`.
 
-**The bytes are not here.** This directory holds the loaders; each capture is package data of the adapter that parses it, and the loaders read it with `importlib.resources`:
+**Where the bytes are.** This directory holds the loaders. The parent/child capture is package data of the adapter that parses it, read with `importlib.resources`; the flat schema document has no adapter any more and is a fixture of this suite:
 
 | Capture                  | Ships in                  | At                                                         |
 | ------------------------ | ------------------------- | ---------------------------------------------------------- |
-| `homie_schema.json`      | `span-panel-api-schema-0` | `span_panel_api_schema_0/reference/homie_schema.json`      |
+| `homie_schema.json`      | this repository's tests   | `tests/fixtures/v2/homie_schema.json`                      |
 | `parent_child_tree.json` | `span-panel-api-schema-1` | `span_panel_api_schema_1/reference/parent_child_tree.json` |
 
-**Test-support data, shipped deliberately, and never read at runtime.** No path in either distribution opens these files; a real consumer gets the schema document from the panel and the tree off a broker. They ship so that a downstream test suite pinned to
-a version of an adapter reads the same bytes that version was built and tested against, out of its own site-packages. The alternative is what the integration was doing: vendoring copies, and then maintaining a guard to keep the copies honest — more
-machinery than 59 KB in two wheels. That reverses the 3.1.0 decision, whose reasoning (no runtime path reads them) was true and turned out not to be the deciding cost. `tests/test_packaging.py` and CI both assert each adapter wheel carries its capture.
+**Test-support data, never read at runtime.** No path in either distribution opens these files; a real consumer gets the schema document from the panel and the tree off a broker. The parent/child capture ships so that a downstream test suite pinned to a
+version of the adapter reads the same bytes that version was built and tested against, out of its own site-packages. The alternative is what the integration was doing: vendoring copies, and then maintaining a guard to keep the copies honest.
+`tests/test_packaging.py` and CI both assert the adapter wheel carries its capture.
 
 **Synthetic trees live beside the loaders.** `synthetic_trees.py` builds parent/child trees by hand for shapes no capture here carries, each named by the builder that makes it. They are not captures and claim no provenance; every id and value is invented.
 They come out in the capture's `{device_id: {topic: payload}}` shape, so `replay` and `devices_from_tree` in `schema_one.py` read both alike.
@@ -23,8 +23,7 @@ against their upstream commit keeps the copies honest instead. That directory's 
 
 The `GET /api/v2/homie/schema` response, captured from a live SPAN Panel running firmware `spanos2/r202603/05`. Unauthenticated endpoint. Serial numbers are masked (last 4 chars replaced with `XXXX`).
 
-Schema hash `sha256:d347556a07d98f40` — compare against `typesSchemaHash` in a live response to detect a schema change across firmware versions. `span_panel_api_schema_0.const.SCHEMA_ANCHOR` is pinned to this value, and `tests/test_schema_provenance.py`
-fails when the two diverge.
+Schema hash `sha256:d347556a07d98f40`. A flat panel's schema document is still read, because reading it is how the library recognises flat firmware and refuses it; no release from 3.11.0 on parses the flat tree itself.
 
 ### Node types present
 

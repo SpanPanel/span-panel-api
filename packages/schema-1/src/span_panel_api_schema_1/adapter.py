@@ -186,6 +186,8 @@ class SchemaOneAdapter:
         # The structure fingerprint as last digested, or None once the tree
         # has changed since: the dirty flag `_tree_changed` sets.
         self._structure_fingerprint: str | None = None
+        # Moved by `_tree_changed`, once per tree event; see `structural_generation`.
+        self._structural_generation = 0
         self._controller.set_on_property_changed_callback(self._on_property_changed)
         # Every event that can change what `is_ready()` answers, and every one
         # that can change the declared structure; see there and `_tree_changed`.
@@ -205,8 +207,8 @@ class SchemaOneAdapter:
         Deliberately broader than the SDK's own per-device subscriptions,
         because the adapter is asked this once at connect and again after a
         reconnect — it has no way to add one when a child announces later. The
-        flat adapter takes the same approach with `ebus/5/{serial}/#`; here the
-        wildcard spans devices, since children are peers of the panel in the
+        flat adapter, retired in 3.11.0, took the same approach with
+        `ebus/5/{serial}/#`; here the wildcard spans devices, since children are peers of the panel in the
         topic tree rather than nodes beneath it.
         """
         return [f"{HOMIE_DOMAIN}/{HOMIE_VERSION}/#"]
@@ -300,6 +302,26 @@ class SchemaOneAdapter:
         if self._ready is None:
             self._ready = self._tree_ready()
         return self._ready
+
+    def structural_generation(self) -> int:
+        """How many tree events the Controller has reported to this adapter.
+
+        The events `_tree_changed` receives: a device's first `$state`, a change
+        of state (the SDK reports none for a `$state` repeating the one it
+        holds), a removal, and a `$description`. Property values, the root's
+        `info/model` among them, are not counted, although the model can move
+        `is_ready()`: a value is a label, which `circuit_nodes_missing_names`
+        waits for, not a change of shape.
+
+        The Controller reports events for every child device it sees, whichever
+        root it belongs to, so on a broker shared by several panels another
+        panel's announcement moves this count too. Only an emulator shares a
+        broker that way (a real panel runs its own), and the cost is bounded: a
+        neighbour starting during this panel's wait restarts its quiet window
+        for the length of that announcement, inside the transport's settle
+        timeout, which no event extends.
+        """
+        return self._structural_generation
 
     def _tree_ready(self) -> bool:
         """What `is_ready()` answers, worked out from the tree as it stands."""
@@ -398,7 +420,9 @@ class SchemaOneAdapter:
         unplaced (no circuit feeds it and no lugs device names it as its
         source), which is the one case its value could still change a key.
         A battery's declared serial is waited on for the same reason: it is the
-        battery's `batteries` key.
+        battery's `batteries` key. So is a charger's: it is the charger's `evse`
+        key (`harmonised_evse_keys`), and one built before it arrives is keyed by
+        its device id instead.
 
         The panel itself is reported while a declared BESS waits on the
         panel's declared firmware version, which decides the BESS meter's frame.
@@ -411,8 +435,9 @@ class SchemaOneAdapter:
         after the grace is taken as absent and reported once per device at
         INFO, rather than the transport warning after the full name timeout.
         An inverter whose feed was taken as absent is keyed by its device id,
-        and a battery whose serial was, by its feeding circuit or device id; a
-        model fills device metadata only, so one that lands later moves nothing.
+        a battery whose serial was, by its feeding circuit or device id, and a
+        charger whose serial was, by its device id; a model fills device
+        metadata only, so one that lands later moves nothing.
         Each device's grace starts when it is first waited on alone and restarts
         whenever a name or firmware version is missing again, so a device that
         appears after another's grace has run gets a whole grace of its own.
@@ -430,14 +455,14 @@ class SchemaOneAdapter:
             for device in ders
             if PROP_MODEL in device.get_node_properties(NODE_INFO) and device.get_property(NODE_INFO, PROP_MODEL) is None
         }
-        # A battery's serial is its `batteries` key, so it is waited on as an
-        # inverter's feed is: a key that moved after the first snapshot would
-        # move what a consumer bound to it.
-        for battery in roles.bess:
-            if PROP_SERIAL_NUMBER in battery.get_node_properties(NODE_INFO) and (
-                battery.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
+        # A battery's serial is its `batteries` key and a charger's its `evse`
+        # key, so each is waited on as an inverter's feed is: a key that moved
+        # after the first snapshot would move what a consumer bound to it.
+        for keyed_by_serial in (*roles.bess, *roles.evse):
+            if PROP_SERIAL_NUMBER in keyed_by_serial.get_node_properties(NODE_INFO) and (
+                keyed_by_serial.get_property(NODE_INFO, PROP_SERIAL_NUMBER) is None
             ):
-                graced.setdefault(battery.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
+                graced.setdefault(keyed_by_serial.device_id, f"{NODE_INFO}/{PROP_SERIAL_NUMBER}")
         graced.update(
             (circuit_id, f"{NODE_CONNECTION}/{PROP_FEEDS_DEVICE_ID}")
             for circuit_id in _unvalued_feeds_for_unplaced_pvs(roles)
@@ -843,6 +868,10 @@ class SchemaOneAdapter:
         drops when a parent stops declaring it. A device first discovered, or
         changing state, changes no declaration, so the digest that follows
         finds the structure it found before.
+
+        All four move `structural_generation`: each can change what `is_ready()`
+        answers, which is what the transport's quiet window watches.
         """
         self._ready = None
         self._structure_fingerprint = None
+        self._structural_generation += 1

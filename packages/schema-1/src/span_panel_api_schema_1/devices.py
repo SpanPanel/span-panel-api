@@ -350,7 +350,8 @@ def build_battery(
         vendor_name=_optional(text(bess, NODE_INFO, PROP_VENDOR_NAME)),
         # No crossover any more. The snapshot speaks v1.0's vocabulary, so
         # `info/model` is the designation and `info/part-number` is the SKU, on every
-        # device class. `schema_0` translates flat's irregular naming into this shape.
+        # device class. The retired flat adapter translated flat's irregular naming
+        # into this shape.
         model=_optional(text(bess, NODE_INFO, PROP_MODEL)),
         part_number=_optional(text(bess, NODE_INFO, PROP_PART_NUMBER)),
         serial_number=_optional(text(bess, NODE_INFO, PROP_SERIAL_NUMBER)),
@@ -453,6 +454,7 @@ def build_evse(
     minimum, maximum = _limit_bounds(limit)
     return SpanEvseSnapshot(
         node_id=node_id,
+        device_id=evse.device_id,
         feed_circuit_id=feeds.get(evse.device_id, ""),
         connected=_connected(feed_statuses.get(evse.device_id)),
         status=text(evse, NODE_STATUS, PROP_STATUS, UNKNOWN),

@@ -91,6 +91,8 @@ async def create_span_client(
             schema major cannot be determined.
         SpanPanelAdapterMissingError: No installed package provides an adapter for
             the schema major this panel reports.
+        SpanPanelFlatSchemaUnsupportedError: The panel runs flat-schema firmware,
+            which no release from 3.11.0 on parses. A SpanPanelAdapterMissingError.
     """
     if mqtt_config is None:
         if passphrase is None:

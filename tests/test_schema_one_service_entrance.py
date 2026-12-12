@@ -169,24 +169,6 @@ def test_a_panel_with_no_upstream_lugs_is_not_reported_as_behind_something() -> 
     assert _snapshot(tree).lugs_at_service_entrance is True
 
 
-def test_a_flat_panel_reports_itself_at_the_service_entrance() -> None:
-    """The default is a fact about flat firmware, not an optimism about it.
-
-    Flat predates enclosure chaining and publishes no way to express it, so a flat
-    panel's lugs *are* its service entrance and `True` is the right answer rather
-    than a safe-looking one. schema_0 therefore leaves the field alone, and this
-    is what holds the default where it is -- without it the field could be
-    defaulted either way and every schema-1 test above would still pass.
-    """
-    from conftest import flat_schema
-    from span_panel_api_schema_0 import SchemaZeroAdapter
-
-    adapter = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40))
-
-    assert SpanPanelSnapshot.__dataclass_fields__["lugs_at_service_entrance"].default is True
-    assert adapter.build_snapshot().lugs_at_service_entrance is True
-
-
 def test_a_float_property_published_without_a_decimal_point_still_parses() -> None:
     """Live firmware publishes integer literals for `float` properties, inconsistently.
 

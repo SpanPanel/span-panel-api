@@ -9,12 +9,11 @@ import pytest
 
 from span_panel_api.exceptions import SpanPanelError, SpanPanelStaleDataError
 from span_panel_api.models import SpanPanelSnapshot
-from span_panel_api_schema_0.const import WILDCARD_TOPIC_FMT
 from span_panel_api.mqtt.client import SpanMqttClient
 from span_panel_api.mqtt.connection import AsyncMqttBridge
 from span_panel_api.mqtt.models import MqttClientConfig
 
-from conftest import flat_schema as _schema
+from conftest import parent_child_schema
 
 
 def _make_client() -> SpanMqttClient:
@@ -56,7 +55,8 @@ class _FakeAdapter:
     Only the methods SpanMqttClient actually calls on the adapter are
     implemented: is_ready() and build_snapshot() for liveness/dispatch
     tests, topics_to_subscribe() so a handler that wrongly subscribed would
-    have topics to subscribe with.
+    have topics to subscribe with, and the two the readiness gate asks --
+    nothing missing, and a tree that never changes.
     """
 
     def __init__(self, ready: bool = True, snapshot: SpanPanelSnapshot | None = None) -> None:
@@ -72,10 +72,13 @@ class _FakeAdapter:
         return self._snapshot
 
     def topics_to_subscribe(self) -> list[str]:
-        return [WILDCARD_TOPIC_FMT.format(serial="test-serial")]
+        return ["ebus/5/#"]
 
     def circuit_nodes_missing_names(self) -> list[str]:
         return []
+
+    def structural_generation(self) -> int:
+        return 0
 
 
 class TestRegisterConnectionCallback:
@@ -470,41 +473,34 @@ def test_adapter_is_none_before_connect() -> None:
     assert client.adapter is None
 
 
-def test_client_defaults_to_the_flat_adapter() -> None:
-    """Unchanged behaviour, different mechanism.
-
-    Phase 0 pinned the default as an identity check against an imported
-    SchemaZeroAdapter. Phase 1 resolves it through entry-point discovery
-    instead, so the default is deliberately *unset* at construction and only
-    materialises when a parser is built. Asserting the built adapter rather
-    than the stored factory keeps the guarantee that mattered — a directly
-    constructed client still parses the flat schema.
+def test_client_resolves_its_adapter_from_the_schema() -> None:
+    """The default is deliberately *unset* at construction and only
+    materialises, through entry-point discovery, when a parser is built.
+    Asserting the built adapter rather than the stored factory keeps the
+    guarantee that matters: a directly constructed client parses the schema
+    its panel reports.
     """
-    from span_panel_api_schema_0 import SchemaZeroAdapter
-    from span_panel_api.mqtt.client import SpanMqttClient
-    from span_panel_api.mqtt.models import MqttClientConfig
+    from span_panel_api_schema_1 import SchemaOneAdapter
 
     client = SpanMqttClient(
         "192.0.2.10", "sim-40t-001", MqttClientConfig(broker_host="192.0.2.10", username="test", password="test")
     )
 
     assert client._adapter_factory is None
-    assert isinstance(client._build_adapter(_schema(40)), SchemaZeroAdapter)
+    assert isinstance(client._build_adapter(parent_child_schema()), SchemaOneAdapter)
 
 
 def test_injected_factory_receives_serial_and_schema() -> None:
     """The factory must be called with the schema discovered at connect, not a
-    placeholder — the adapter reads panel size from it."""
+    placeholder — the adapter reads the firmware and data model versions from it."""
     from span_panel_api.models import V2HomieSchema
-    from span_panel_api_schema_0 import SchemaZeroAdapter
-    from span_panel_api.mqtt.client import SpanMqttClient
-    from span_panel_api.mqtt.models import MqttClientConfig
+    from span_panel_api_schema_1 import SchemaOneAdapter
 
     seen: list[tuple[str, V2HomieSchema]] = []
 
-    def factory(serial_number: str, schema: V2HomieSchema) -> SchemaZeroAdapter:
+    def factory(serial_number: str, schema: V2HomieSchema) -> SchemaOneAdapter:
         seen.append((serial_number, schema))
-        return SchemaZeroAdapter(serial_number=serial_number, schema=schema)
+        return SchemaOneAdapter(serial_number, schema)
 
     client = SpanMqttClient(
         "192.0.2.10",
@@ -514,12 +510,11 @@ def test_injected_factory_receives_serial_and_schema() -> None:
     )
 
     # Exercise the construction path directly rather than standing up a broker.
-    schema = _schema(40)
+    schema = parent_child_schema()
     client._build_adapter(schema)
 
     assert seen == [("sim-40t-001", schema)]
-    assert seen[0][1].panel_size == 40
-    assert isinstance(client.adapter, SchemaZeroAdapter)
+    assert isinstance(client.adapter, SchemaOneAdapter)
 
 
 def test_field_metadata_is_live_after_ready() -> None:

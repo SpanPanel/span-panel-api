@@ -1,50 +1,29 @@
-"""Phase 3: MQTT/Homie Transport tests.
+"""MQTT transport tests: the broker configuration and the client's own surface.
 
 Tests cover:
 - MqttClientConfig model
-- HomieDeviceConsumer message parsing and snapshot building
-- Circuit ID normalization/denormalization
-- Energy sign conventions (active-power negation)
-- Lugs direction mapping
-- Battery snapshot building
-- DSM state derivation
-- Property callbacks
-- SpanMqttClient protocol compliance
-- AsyncMqttBridge construction
-- Package exports and version
+- SpanMqttClient capabilities
+- Relay, priority and islanding-assertion control reaching the bridge
+- Snapshot and ping over a ready parser
+- Streaming callbacks
 """
 
 from __future__ import annotations
 
-import json
-import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from span_panel_api_schema_0 import SchemaZeroAdapter
-from span_panel_api_schema_0.accumulator import HomiePropertyAccumulator
-from span_panel_api_schema_0.const import (
-    TOPIC_PREFIX,
-    TYPE_BESS,
-    TYPE_CIRCUIT,
-    TYPE_CORE,
-    TYPE_EVSE,
-    TYPE_LUGS,
-    TYPE_LUGS_DOWNSTREAM,
-    TYPE_LUGS_UPSTREAM,
-    TYPE_POWER_FLOWS,
-    TYPE_PV,
-)
-from span_panel_api_schema_0.consumer import HomieDeviceConsumer
-from span_panel_api.mqtt.const import HOMIE_STATE_READY, MQTT_DEFAULT_MQTTS_PORT, MQTT_DEFAULT_WS_PORT, MQTT_DEFAULT_WSS_PORT
+from reference_payloads.schema_one import parent_child_tree, replay
+from reference_payloads.synthetic_trees import FIRMWARE_VERSION, PANEL_ID, panel, tree
+from span_panel_api.exceptions import SpanPanelServerError
+from span_panel_api.mqtt.client import SpanMqttClient
 from span_panel_api.mqtt.connection import AsyncMqttBridge
+from span_panel_api.mqtt.const import MQTT_DEFAULT_MQTTS_PORT, MQTT_DEFAULT_WS_PORT, MQTT_DEFAULT_WSS_PORT
 from span_panel_api.mqtt.models import MqttClientConfig
+from span_panel_api.protocol import PanelCapability
 
-from conftest import FAST_CONTROL_DEADLINES, acking_bridge, flat_schema
-from span_panel_api.protocol import (
-    PanelCapability,
-)
+from conftest import FAST_CONTROL_DEADLINES, acking_bridge
 
 
 class _ConnectedBridge(AsyncMqttBridge):
@@ -59,46 +38,6 @@ class _ConnectedBridge(AsyncMqttBridge):
 
 
 SERIAL = "nj-2316-XXXX"
-PREFIX = f"{TOPIC_PREFIX}/{SERIAL}"
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-def _make_description(nodes: dict) -> str:
-    """Build a Homie $description JSON string."""
-    return json.dumps({"nodes": nodes})
-
-
-def _core_description() -> dict:
-    return {
-        "core": {"type": TYPE_CORE},
-    }
-
-
-def _full_description() -> dict:
-    return {
-        "core": {"type": TYPE_CORE},
-        "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM},
-        "lugs-downstream": {"type": TYPE_LUGS_DOWNSTREAM},
-        "aabbccdd-1122-3344-5566-778899001122": {"type": TYPE_CIRCUIT},
-        "bess-0": {"type": TYPE_BESS},
-    }
-
-
-def _build_ready_consumer(
-    description_nodes: dict | None = None,
-    panel_size: int = 32,
-) -> tuple[HomiePropertyAccumulator, HomieDeviceConsumer]:
-    """Create accumulator + consumer in ready state with given description."""
-    acc = HomiePropertyAccumulator(SERIAL)
-    consumer = HomieDeviceConsumer(acc, panel_size=panel_size)
-    acc.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-    nodes = description_nodes or _full_description()
-    acc.handle_message(f"{PREFIX}/$description", _make_description(nodes))
-    return acc, consumer
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +46,7 @@ def _build_ready_consumer(
 
 
 class TestMqttClientConfig:
-    def test_defaults(self):
+    def test_defaults(self) -> None:
         config = MqttClientConfig(broker_host="broker.local", username="u", password="p")
         assert config.mqtts_port == MQTT_DEFAULT_MQTTS_PORT
         assert config.ws_port == MQTT_DEFAULT_WS_PORT
@@ -115,916 +54,22 @@ class TestMqttClientConfig:
         assert config.transport == "tcp"
         assert config.use_tls is True
 
-    def test_effective_port_tcp(self):
+    def test_effective_port_tcp(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p")
         assert config.effective_port == MQTT_DEFAULT_MQTTS_PORT
 
-    def test_effective_port_websockets_tls(self):
+    def test_effective_port_websockets_tls(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p", transport="websockets", use_tls=True)
         assert config.effective_port == MQTT_DEFAULT_WSS_PORT
 
-    def test_effective_port_websockets_no_tls(self):
+    def test_effective_port_websockets_no_tls(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p", transport="websockets", use_tls=False)
         assert config.effective_port == MQTT_DEFAULT_WS_PORT
 
-    def test_frozen(self):
+    def test_frozen(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p")
         with pytest.raises(AttributeError):
             config.broker_host = "other"
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — state machine
-# ---------------------------------------------------------------------------
-
-
-class TestHomieConsumerState:
-    def test_not_ready_initially(self):
-        acc = HomiePropertyAccumulator(SERIAL)
-        assert not acc.is_ready()
-
-    def test_not_ready_state_only(self):
-        acc = HomiePropertyAccumulator(SERIAL)
-        acc.handle_message(f"{PREFIX}/$state", "ready")
-        assert not acc.is_ready()
-
-    def test_not_ready_description_only(self):
-        acc = HomiePropertyAccumulator(SERIAL)
-        acc.handle_message(f"{PREFIX}/$description", _make_description(_core_description()))
-        assert not acc.is_ready()
-
-    def test_ready_when_both(self):
-        acc, _consumer = _build_ready_consumer(_core_description())
-        assert acc.is_ready()
-
-    def test_ignores_other_serial(self):
-        acc = HomiePropertyAccumulator(SERIAL)
-        acc.handle_message(f"{TOPIC_PREFIX}/other-serial/$state", "ready")
-        assert not acc.is_ready()
-
-    def test_ignores_set_topics(self):
-        acc, consumer = _build_ready_consumer()
-        # /set topics should not be handled as property values
-        circuit_node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{circuit_node}/relay/set", "OPEN")
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits.get("aabbccdd11223344556677889900112" + "2")
-        assert circuit is not None
-        assert circuit.relay_state == "UNKNOWN"  # not set to OPEN
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — circuit snapshot
-# ---------------------------------------------------------------------------
-
-
-class TestHomieCircuitSnapshot:
-    def test_circuit_id_normalization(self):
-        from span_panel_api_schema_0.const import normalize_circuit_id
-
-        assert normalize_circuit_id("aabbccdd-1122-3344-5566-778899001122") == "aabbccdd11223344556677889900112" + "2"
-
-    def test_circuit_power_negation(self):
-        """active-power in W, negative=consumption → positive=consumption in snapshot."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        # -150.0 W consumption → 150.0 W positive in snapshot
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-150.0")
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.instant_power_w == 150.0
-
-    def test_circuit_power_positive_generation(self):
-        """Positive active-power (generation) → negative in snapshot."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "200.0")
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.instant_power_w == -200.0
-
-    def test_circuit_energy_mapping(self):
-        """exported-energy → consumed, imported-energy → produced."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/exported-energy", "12345.6")
-        acc.handle_message(f"{PREFIX}/{node}/imported-energy", "789.0")
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.consumed_energy_wh == 12345.6
-        assert circuit.produced_energy_wh == 789.0
-
-    def test_circuit_properties(self):
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/name", "Kitchen")
-        acc.handle_message(f"{PREFIX}/{node}/relay", "CLOSED")
-        acc.handle_message(f"{PREFIX}/{node}/shed-priority", "NEVER")
-        acc.handle_message(f"{PREFIX}/{node}/space", "5")
-        acc.handle_message(f"{PREFIX}/{node}/dipole", "true")
-        acc.handle_message(f"{PREFIX}/{node}/sheddable", "true")
-        acc.handle_message(f"{PREFIX}/{node}/never-backup", "false")
-        acc.handle_message(f"{PREFIX}/{node}/always-on", "true")
-        acc.handle_message(f"{PREFIX}/{node}/current", "15.2")
-        acc.handle_message(f"{PREFIX}/{node}/breaker-rating", "20")
-        acc.handle_message(f"{PREFIX}/{node}/relay-requester", "USER")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-
-        assert circuit.name == "Kitchen"
-        assert circuit.relay_state == "CLOSED"
-        assert circuit.priority == "NEVER"
-        assert circuit.tabs == [5, 7]  # dipole: [space, space + 2]
-        assert circuit.is_240v is True
-        assert circuit.is_sheddable is True
-        assert circuit.is_never_backup is False
-        assert circuit.always_on is True
-        assert circuit.is_user_controllable is False  # not always_on → False
-        assert circuit.current_a == 15.2
-        assert circuit.breaker_rating_a == 20.0
-        assert circuit.relay_requester == "USER"
-
-    def test_circuit_timestamps(self):
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        before = int(time.time())
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-1.0")
-        acc.handle_message(f"{PREFIX}/{node}/exported-energy", "100.0")
-        after = int(time.time())
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.instant_power_update_time_s is not None
-        assert circuit.energy_accum_update_time_s is not None
-        assert before <= circuit.instant_power_update_time_s <= after
-        assert before <= circuit.energy_accum_update_time_s <= after
-
-    def test_circuit_timestamps_are_none_until_a_reading_arrives(self):
-        """A reading that never arrived has no receipt time, not one in 1970."""
-        _acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.instant_power_w is None
-        assert circuit.instant_power_update_time_s is None
-        assert circuit.energy_accum_update_time_s is None
-
-    def test_energy_timestamp_is_the_latest_counter_received(self):
-        """One counter is enough to have a receipt time; the absent one takes no part."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        before = int(time.time())
-        acc.handle_message(f"{PREFIX}/{node}/imported-energy", "5.0")
-        after = int(time.time())
-
-        circuit = consumer.build_snapshot().circuits["aabbccdd112233445566778899001122"]
-        assert circuit.energy_accum_update_time_s is not None
-        assert before <= circuit.energy_accum_update_time_s <= after
-        assert circuit.instant_power_update_time_s is None
-
-    def test_pv_metadata_node_annotates_circuit(self):
-        """PV metadata node's feed property sets device_type and relative_position."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "pv": {"type": TYPE_PV},
-                "bess-0": {"type": TYPE_BESS},
-            }
-        )
-        # PV node references the circuit via feed and has relative-position
-        acc.handle_message(f"{PREFIX}/pv/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/pv/relative-position", "IN_PANEL")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/name", "Solar Panels")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/space", "30")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/dipole", "true")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.device_type == "pv"
-        assert circuit.relative_position == "IN_PANEL"
-        assert circuit.name == "Solar Panels"
-        # PV metadata node itself should NOT appear in circuits
-        assert "pv" not in snapshot.circuits
-
-    def test_pv_downstream_has_breaker_position(self):
-        """PV with relative-position=DOWNSTREAM indicates a breaker-connected PV."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "pv": {"type": TYPE_PV},
-                "bess-0": {"type": TYPE_BESS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/pv/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/pv/relative-position", "DOWNSTREAM")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/name", "Solar Breaker")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/space", "15")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.device_type == "pv"
-        assert circuit.relative_position == "DOWNSTREAM"
-
-    def test_pv_metadata_node_excluded_from_circuits(self):
-        """PV/EVSE metadata nodes should not appear as circuit entities."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/pv/feed", "aabbccdd-1122-3344-5566-778899001122")
-
-        snapshot = consumer.build_snapshot()
-        # The "pv" node itself should not be in circuits
-        assert "pv" not in snapshot.circuits
-
-    def test_circuit_default_device_type(self):
-        """Regular circuits without PV/EVSE feed have device_type='circuit' and no relative_position."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/name", "Kitchen")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.device_type == "circuit"
-        assert circuit.relative_position == ""
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — core node
-# ---------------------------------------------------------------------------
-
-
-class TestHomieCoreNode:
-    def test_core_properties(self):
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/core/software-version", "spanos2/r202603/05")
-        acc.handle_message(f"{PREFIX}/core/door", "CLOSED")
-        acc.handle_message(f"{PREFIX}/core/relay", "CLOSED")
-        acc.handle_message(f"{PREFIX}/core/ethernet", "true")
-        acc.handle_message(f"{PREFIX}/core/wifi", "true")
-        acc.handle_message(f"{PREFIX}/core/wifi-ssid", "MyNetwork")
-        acc.handle_message(f"{PREFIX}/core/vendor-cloud", "CONNECTED")
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "GRID")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "true")
-        acc.handle_message(f"{PREFIX}/core/l1-voltage", "121.5")
-        acc.handle_message(f"{PREFIX}/core/l2-voltage", "120.8")
-        acc.handle_message(f"{PREFIX}/core/breaker-rating", "200")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.firmware_version == "spanos2/r202603/05"
-        assert snapshot.door_state == "CLOSED"
-        assert snapshot.main_relay_state == "CLOSED"
-        assert snapshot.eth0_link is True
-        assert snapshot.wlan_link is True
-        assert snapshot.wifi_ssid == "MyNetwork"
-        assert snapshot.wwan_link is True
-        assert snapshot.vendor_cloud == "CONNECTED"
-        assert snapshot.dominant_power_source == "GRID"
-        assert snapshot.grid_islandable is True
-        assert snapshot.l1_voltage == 121.5
-        assert snapshot.l2_voltage == 120.8
-        assert snapshot.main_breaker_rating_a == 200
-
-    def test_proximity_is_unknown_even_when_ready(self):
-        """No flat property reports proximity, and readiness is not one."""
-        _acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        assert snapshot.proximity_proven is None
-
-    def test_uptime_is_measured_once_ready(self):
-        _acc, consumer = _build_ready_consumer()
-        snapshot1 = consumer.build_snapshot()
-        assert snapshot1.uptime_s is not None
-        assert snapshot1.uptime_s >= 0
-
-    def test_uptime_is_unknown_before_the_first_ready(self):
-        """Built before `$state` ever read ready, there is no clock to measure from."""
-        acc = HomiePropertyAccumulator(SERIAL)
-        consumer = HomieDeviceConsumer(acc, panel_size=32)
-        acc.handle_message(f"{PREFIX}/$description", _make_description({"core": {"type": TYPE_CORE}}))
-        assert consumer.build_snapshot().uptime_s is None
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — DSM derivation
-# ---------------------------------------------------------------------------
-
-
-class TestHomieDsmDerivation:
-    """Tests for the multi-signal dsm_state and tri-state run_config derivations."""
-
-    # -- dsm_state: BESS authoritative --
-
-    def test_bess_on_grid_authoritative(self):
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "ON_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_ON_GRID"
-        assert snapshot.grid_state == "ON_GRID"
-
-    def test_bess_off_grid_authoritative(self):
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_OFF_GRID"
-
-    # -- dsm_state: DPS fallback (no BESS) --
-
-    def test_dps_grid_implies_on_grid(self):
-        """DPS=GRID → DSM_ON_GRID even without BESS."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_ON_GRID"
-
-    def test_dps_battery_with_grid_power_on_grid(self):
-        """DPS=BATTERY but grid still exchanging power → DSM_ON_GRID."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "500.0")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_ON_GRID"
-
-    def test_dps_battery_zero_lugs_nonzero_power_flow_on_grid(self):
-        """DPS=BATTERY, zero lugs but power-flows/grid non-zero → DSM_ON_GRID."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM},
-                "power-flows": {"type": TYPE_POWER_FLOWS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "0.0")
-        acc.handle_message(f"{PREFIX}/power-flows/grid", "-5.0")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_ON_GRID"
-
-    def test_dps_battery_zero_both_grid_signals_off_grid(self):
-        """DPS=BATTERY, both lugs and power-flows/grid zero → DSM_OFF_GRID."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM},
-                "power-flows": {"type": TYPE_POWER_FLOWS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "0.0")
-        acc.handle_message(f"{PREFIX}/power-flows/grid", "0.0")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_OFF_GRID"
-
-    def test_dps_battery_zero_grid_power_off_grid(self):
-        """DPS=BATTERY and zero grid power (no power-flows node) → DSM_OFF_GRID."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "0.0")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_OFF_GRID"
-
-    def test_dps_pv_with_grid_power_on_grid(self):
-        """DPS=PV but grid still exchanging → DSM_ON_GRID."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "lugs-upstream": {"type": TYPE_LUGS_UPSTREAM}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "PV")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "-200.0")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_ON_GRID"
-
-    def test_dps_none_returns_unknown(self):
-        """DPS=NONE → UNKNOWN (not a known power source)."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "NONE")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "UNKNOWN"
-
-    def test_no_core_returns_unknown(self):
-        """No core node at all → UNKNOWN."""
-        _acc, consumer = _build_ready_consumer({"bess-0": {"type": TYPE_BESS}})
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "UNKNOWN"
-
-    # -- current_run_config: tri-state derivation --
-
-    def test_on_grid_dps_grid(self):
-        """DPS=GRID → PANEL_ON_GRID."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.current_run_config == "PANEL_ON_GRID"
-
-    def test_off_grid_battery_islandable_backup(self):
-        """Off-grid + islandable + BATTERY → PANEL_BACKUP."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "bess-0": {"type": TYPE_BESS}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "true")
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_OFF_GRID"
-        assert snapshot.current_run_config == "PANEL_BACKUP"
-
-    def test_off_grid_pv_islandable_off_grid(self):
-        """Off-grid + islandable + PV → PANEL_OFF_GRID (intentional off-grid)."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "bess-0": {"type": TYPE_BESS}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "PV")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "true")
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.dsm_state == "DSM_OFF_GRID"
-        assert snapshot.current_run_config == "PANEL_OFF_GRID"
-
-    def test_off_grid_generator_islandable_off_grid(self):
-        """Off-grid + islandable + GENERATOR → PANEL_OFF_GRID."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "bess-0": {"type": TYPE_BESS}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "GENERATOR")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "true")
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.current_run_config == "PANEL_OFF_GRID"
-
-    def test_off_grid_not_islandable_unknown(self):
-        """Off-grid + not islandable → UNKNOWN (shouldn't happen)."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "bess-0": {"type": TYPE_BESS}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "BATTERY")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "false")
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.current_run_config == "UNKNOWN"
-
-    def test_off_grid_islandable_dps_none_unknown(self):
-        """Off-grid + islandable + DPS=NONE → UNKNOWN."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}, "bess-0": {"type": TYPE_BESS}})
-        acc.handle_message(f"{PREFIX}/core/dominant-power-source", "NONE")
-        acc.handle_message(f"{PREFIX}/core/grid-islandable", "true")
-        acc.handle_message(f"{PREFIX}/bess-0/grid-state", "OFF_GRID")
-        snapshot = consumer.build_snapshot()
-        assert snapshot.current_run_config == "UNKNOWN"
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — lugs
-# ---------------------------------------------------------------------------
-
-
-class TestHomieLugs:
-    def test_upstream_lugs_to_main_meter(self):
-        """Test typed lugs (energy.ebus.device.lugs.upstream) map to main meter."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/lugs-upstream/active-power", "5000.0")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/imported-energy", "100000.0")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/exported-energy", "5000.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.instant_grid_power_w == 5000.0
-        # imported-energy = consumed from grid, exported-energy = produced (solar)
-        assert snapshot.main_meter_energy_consumed_wh == 100000.0
-        assert snapshot.main_meter_energy_produced_wh == 5000.0
-
-    def test_downstream_lugs_to_feedthrough(self):
-        """Test typed lugs (energy.ebus.device.lugs.downstream) map to feedthrough."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/lugs-downstream/active-power", "1000.0")
-        acc.handle_message(f"{PREFIX}/lugs-downstream/imported-energy", "50000.0")
-        acc.handle_message(f"{PREFIX}/lugs-downstream/exported-energy", "1000.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.feedthrough_power_w == 1000.0
-        assert snapshot.feedthrough_energy_consumed_wh == 50000.0
-        assert snapshot.feedthrough_energy_produced_wh == 1000.0
-
-    def test_generic_lugs_with_direction_property(self):
-        """Test fallback: generic TYPE_LUGS + direction property."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "upstream-lugs": {"type": TYPE_LUGS},
-                "downstream-lugs": {"type": TYPE_LUGS},
-                "bess-0": {"type": TYPE_BESS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/upstream-lugs/direction", "UPSTREAM")
-        acc.handle_message(f"{PREFIX}/upstream-lugs/active-power", "800.0")
-        acc.handle_message(f"{PREFIX}/upstream-lugs/imported-energy", "90000.0")
-        acc.handle_message(f"{PREFIX}/upstream-lugs/exported-energy", "3000.0")
-
-        acc.handle_message(f"{PREFIX}/downstream-lugs/direction", "DOWNSTREAM")
-        acc.handle_message(f"{PREFIX}/downstream-lugs/active-power", "200.0")
-        acc.handle_message(f"{PREFIX}/downstream-lugs/imported-energy", "40000.0")
-        acc.handle_message(f"{PREFIX}/downstream-lugs/exported-energy", "500.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.instant_grid_power_w == 800.0
-        assert snapshot.main_meter_energy_consumed_wh == 90000.0
-        assert snapshot.main_meter_energy_produced_wh == 3000.0
-        assert snapshot.feedthrough_power_w == 200.0
-        assert snapshot.feedthrough_energy_consumed_wh == 40000.0
-        assert snapshot.feedthrough_energy_produced_wh == 500.0
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — battery
-# ---------------------------------------------------------------------------
-
-
-class TestHomieBattery:
-    def test_battery_soc_soe(self):
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/bess-0/soc", "85.5")
-        acc.handle_message(f"{PREFIX}/bess-0/soe", "10.2")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.battery.soe_percentage == 85.5
-        assert snapshot.battery.soe_kwh == 10.2
-
-    def test_no_battery_node(self):
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        snapshot = consumer.build_snapshot()
-        assert snapshot.battery.soe_percentage is None
-        assert snapshot.battery.soe_kwh is None
-
-    def test_battery_metadata(self):
-        """BESS metadata properties are parsed into the battery snapshot."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/bess-0/soc", "85.0")
-        acc.handle_message(f"{PREFIX}/bess-0/vendor-name", "Tesla")
-        acc.handle_message(f"{PREFIX}/bess-0/product-name", "Powerwall 3")
-        acc.handle_message(f"{PREFIX}/bess-0/nameplate-capacity", "13.5")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.battery.vendor_name == "Tesla"
-        assert snapshot.battery.model == "Powerwall 3"  # flat product-name is the designation
-        assert snapshot.battery.nameplate_capacity_kwh == 13.5
-
-    def test_battery_metadata_absent(self):
-        """BESS node without metadata properties has None values."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/bess-0/soc", "50.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.battery.soe_percentage == 50.0
-        assert snapshot.battery.vendor_name is None
-        assert snapshot.battery.model is None
-        assert snapshot.battery.nameplate_capacity_kwh is None
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — PV metadata
-# ---------------------------------------------------------------------------
-
-
-class TestHomiePVMetadata:
-    def test_pv_metadata_parsed(self):
-        """PV metadata properties are parsed into the pv snapshot."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "bess-0": {"type": TYPE_BESS},
-                "pv-0": {"type": TYPE_PV},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/pv-0/vendor-name", "Enphase")
-        acc.handle_message(f"{PREFIX}/pv-0/product-name", "IQ8+")
-        acc.handle_message(f"{PREFIX}/pv-0/nameplate-capacity", "3960")
-        acc.handle_message(f"{PREFIX}/pv-0/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/pv-0/relative-position", "IN_PANEL")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/name", "Solar")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/space", "30")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.pv.vendor_name == "Enphase"
-        assert snapshot.pv.model == "IQ8+"
-        assert snapshot.pv.nameplate_capacity_w == 3960.0
-        assert snapshot.pv.feed_circuit_id == "aabbccdd112233445566778899001122"
-        assert snapshot.pv.relative_position == "IN_PANEL"
-        assert snapshot.pv.device_id == "pv-0"
-        # Keyed by the feeding circuit, as schema_1 keys each inverter, so the
-        # one inverter flat publishes is also the whole of `pv_inverters`.
-        assert snapshot.pv.node_id == "aabbccdd112233445566778899001122"
-        assert snapshot.pv_inverters == {"aabbccdd112233445566778899001122": snapshot.pv}
-
-    def test_no_pv_node(self):
-        """Without PV node, pv snapshot has None values."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        snapshot = consumer.build_snapshot()
-        assert snapshot.pv_inverters == {}
-        assert snapshot.pv.node_id is None
-        assert snapshot.pv.vendor_name is None
-        assert snapshot.pv.model is None
-        assert snapshot.pv.nameplate_capacity_w is None
-        assert snapshot.pv.feed_circuit_id is None
-        assert snapshot.pv.relative_position is None
-
-    def test_pv_metadata_partial(self):
-        """PV node with only some properties populated."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "pv-0": {"type": TYPE_PV},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/pv-0/vendor-name", "Other")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.pv.vendor_name == "Other"
-        assert snapshot.pv.model is None
-        assert snapshot.pv.nameplate_capacity_w is None
-        assert snapshot.pv.feed_circuit_id is None
-        assert snapshot.pv.relative_position is None
-        # No feeding circuit, so the node id is the only key there is.
-        assert snapshot.pv_inverters == {"pv-0": snapshot.pv}
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — power flows
-# ---------------------------------------------------------------------------
-
-
-class TestHomiePowerFlows:
-    def test_power_flows_parsed(self):
-        """Power-flows node properties map to snapshot fields."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "power-flows": {"type": TYPE_POWER_FLOWS},
-                "bess-0": {"type": TYPE_BESS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/power-flows/pv", "3500.0")
-        acc.handle_message(f"{PREFIX}/power-flows/battery", "-1200.0")
-        acc.handle_message(f"{PREFIX}/power-flows/grid", "800.0")
-        acc.handle_message(f"{PREFIX}/power-flows/site", "3100.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.power_flow_pv == 3500.0
-        assert snapshot.power_flow_battery == -1200.0
-        assert snapshot.power_flow_grid == 800.0
-        assert snapshot.power_flow_site == 3100.0
-
-    def test_no_power_flows_node(self):
-        """Without power-flows node, fields are None."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        snapshot = consumer.build_snapshot()
-        assert snapshot.power_flow_pv is None
-        assert snapshot.power_flow_battery is None
-        assert snapshot.power_flow_grid is None
-        assert snapshot.power_flow_site is None
-
-    def test_partial_power_flows(self):
-        """Only populated properties get values; others remain None."""
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                "power-flows": {"type": TYPE_POWER_FLOWS},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/power-flows/battery", "500.0")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.power_flow_battery == 500.0
-        assert snapshot.power_flow_pv is None
-        assert snapshot.power_flow_grid is None
-        assert snapshot.power_flow_site is None
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — lugs per-phase current
-# ---------------------------------------------------------------------------
-
-
-class TestHomieLugsCurrent:
-    def test_upstream_lugs_current(self):
-        """l1-current and l2-current from upstream lugs map to snapshot."""
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/lugs-upstream/l1-current", "45.2")
-        acc.handle_message(f"{PREFIX}/lugs-upstream/l2-current", "42.8")
-
-        snapshot = consumer.build_snapshot()
-        assert snapshot.upstream_l1_current_a == 45.2
-        assert snapshot.upstream_l2_current_a == 42.8
-
-    def test_no_lugs_current(self):
-        """Without l1/l2-current, fields are None."""
-        acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        assert snapshot.upstream_l1_current_a is None
-        assert snapshot.upstream_l2_current_a is None
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — panel_size
-# ---------------------------------------------------------------------------
-
-
-class TestHomiePanelSize:
-    def test_panel_size_from_constructor(self):
-        """panel_size in snapshot comes from constructor argument."""
-        acc_local = HomiePropertyAccumulator(SERIAL)
-        consumer = HomieDeviceConsumer(acc_local, panel_size=32)
-        acc_local.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-        acc_local.handle_message(f"{PREFIX}/$description", _make_description(_core_description()))
-        snapshot = consumer.build_snapshot()
-        assert snapshot.panel_size == 32
-
-    def test_panel_size_40(self):
-        """Different panel sizes are propagated correctly."""
-        acc_local = HomiePropertyAccumulator(SERIAL)
-        consumer = HomieDeviceConsumer(acc_local, panel_size=40)
-        acc_local.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-        acc_local.handle_message(f"{PREFIX}/$description", _make_description(_core_description()))
-        snapshot = consumer.build_snapshot()
-        assert snapshot.panel_size == 40
-
-    def test_snapshot_carries_only_published_circuits(self):
-        """Unoccupied positions are not synthesised as circuits; panel_size alone states the total."""
-        nodes = {
-            "core": {"type": TYPE_CORE},
-            "aaaaaaaa-1111-2222-3333-444444444444": {"type": TYPE_CIRCUIT},
-        }
-        acc_local = HomiePropertyAccumulator(SERIAL)
-        consumer = HomieDeviceConsumer(acc_local, panel_size=8)
-        acc_local.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-        acc_local.handle_message(f"{PREFIX}/$description", _make_description(nodes))
-        acc_local.handle_message(f"{PREFIX}/aaaaaaaa-1111-2222-3333-444444444444/space", "2")
-        acc_local.handle_message(f"{PREFIX}/aaaaaaaa-1111-2222-3333-444444444444/dipole", "false")
-
-        snapshot = consumer.build_snapshot()
-        assert list(snapshot.circuits) == ["aaaaaaaa111122223333444444444444"]
-        assert snapshot.panel_size == 8
-
-        # The partial rebuild of a dirty circuit adds nothing either.
-        acc_local.handle_message(f"{PREFIX}/aaaaaaaa-1111-2222-3333-444444444444/active-power", "-5.0")
-        assert list(consumer.build_snapshot().circuits) == ["aaaaaaaa111122223333444444444444"]
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — snapshot structure
-# ---------------------------------------------------------------------------
-
-
-class TestHomieSnapshot:
-    def test_serial_number_preserved(self):
-        acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        assert snapshot.serial_number == SERIAL
-
-    def test_snapshot_immutable(self):
-        acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        with pytest.raises(AttributeError):
-            snapshot.serial_number = "other"
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — snapshot caching
-# ---------------------------------------------------------------------------
-
-
-class TestSnapshotCaching:
-    def test_cached_snapshot_returned_when_clean(self):
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-100.0")
-        snap1 = consumer.build_snapshot()
-        snap2 = consumer.build_snapshot()
-        assert snap1 is snap2  # exact same object
-
-    def test_dirty_circuit_triggers_partial_rebuild(self):
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-100.0")
-        snap1 = consumer.build_snapshot()
-
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-200.0")
-        snap2 = consumer.build_snapshot()
-
-        assert snap2 is not snap1
-        circuit = snap2.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.instant_power_w == 200.0
-        assert snap2.firmware_version == snap1.firmware_version
-
-    def test_uptime_advances_across_a_circuit_only_rebuild(self, monkeypatch: pytest.MonkeyPatch):
-        """A partial rebuild must not carry the cached uptime: nothing dirty announces a clock."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-100.0")
-        snap1 = consumer.build_snapshot()
-        assert snap1.uptime_s is not None
-
-        later = time.monotonic() + 100.0
-        monkeypatch.setattr(time, "monotonic", lambda: later)
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-200.0")
-        snap2 = consumer.build_snapshot()
-
-        assert snap2.circuits["aabbccdd112233445566778899001122"].instant_power_w == 200.0
-        assert snap2.uptime_s is not None
-        assert snap2.uptime_s >= snap1.uptime_s + 100
-
-    def test_dirty_core_triggers_full_rebuild(self):
-        acc, consumer = _build_ready_consumer()
-        acc.handle_message(f"{PREFIX}/core/software-version", "v1")
-        snap1 = consumer.build_snapshot()
-
-        acc.handle_message(f"{PREFIX}/core/software-version", "v2")
-        snap2 = consumer.build_snapshot()
-
-        assert snap2 is not snap1
-        assert snap2.firmware_version == "v2"
-
-    def test_target_change_marks_dirty(self):
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/relay", "CLOSED")
-        snap1 = consumer.build_snapshot()
-
-        acc.handle_message(f"{PREFIX}/{node}/relay/$target", "OPEN")
-        snap2 = consumer.build_snapshot()
-
-        assert snap2 is not snap1
-        circuit = snap2.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.relay_state == "CLOSED"
-        assert circuit.relay_state_target == "OPEN"
-
-    def test_description_change_triggers_full_rebuild(self):
-        acc, consumer = _build_ready_consumer()
-        snap1 = consumer.build_snapshot()
-
-        # Re-sending description marks all dirty
-        acc.handle_message(f"{PREFIX}/$description", _make_description(_full_description()))
-        snap2 = consumer.build_snapshot()
-        assert snap2 is not snap1
-
-    def test_reboot_dirty_nodes_invalidate_cache(self):
-        """Post-reboot $description marks all nodes dirty → full rebuild, not cached."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-100.0")
-        snap1 = consumer.build_snapshot()
-
-        # Reboot sequence
-        acc.handle_message(f"{PREFIX}/$state", "disconnected")
-        acc.handle_message(f"{PREFIX}/$state", "init")
-        acc.handle_message(f"{PREFIX}/$description", _make_description(_full_description()))
-        acc.handle_message(f"{PREFIX}/$state", "ready")
-
-        snap2 = consumer.build_snapshot()
-        assert snap2 is not snap1  # cache invalidated by dirty nodes
-
-    def test_init_while_ready_does_not_invalidate_cache(self):
-        """$state=init while READY must not disrupt snapshot caching."""
-        acc, consumer = _build_ready_consumer()
-        node = "aabbccdd-1122-3344-5566-778899001122"
-        acc.handle_message(f"{PREFIX}/{node}/active-power", "-100.0")
-        snap1 = consumer.build_snapshot()
-
-        acc.handle_message(f"{PREFIX}/$state", "init")
-
-        snap2 = consumer.build_snapshot()
-        assert snap2 is snap1  # same cached object — no disruption
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — property callbacks
-# ---------------------------------------------------------------------------
-
-
-class TestHomieCallbacks:
-    def test_property_callback_fired(self):
-        acc, consumer = _build_ready_consumer()
-        calls = []
-        consumer.register_property_callback(lambda n, p, v, o: calls.append((n, p, v, o)))
-        acc.handle_message(f"{PREFIX}/core/door", "OPEN")
-        assert len(calls) == 1
-        assert calls[0] == ("core", "door", "OPEN", None)
-
-    def test_property_callback_with_old_value(self):
-        acc, consumer = _build_ready_consumer()
-        calls = []
-        consumer.register_property_callback(lambda n, p, v, o: calls.append((n, p, v, o)))
-        acc.handle_message(f"{PREFIX}/core/door", "CLOSED")
-        acc.handle_message(f"{PREFIX}/core/door", "OPEN")
-        assert calls[1] == ("core", "door", "OPEN", "CLOSED")
-
-    def test_unregister_callback(self):
-        acc, consumer = _build_ready_consumer()
-        calls = []
-        unregister = consumer.register_property_callback(lambda n, p, v, o: calls.append(1))
-        acc.handle_message(f"{PREFIX}/core/door", "OPEN")
-        unregister()
-        acc.handle_message(f"{PREFIX}/core/door", "CLOSED")
-        assert len(calls) == 1
-
-    def test_callback_error_doesnt_crash(self):
-        acc, consumer = _build_ready_consumer()
-
-        def bad_cb(n, p, v, o):
-            raise ValueError("boom")
-
-        consumer.register_property_callback(bad_cb)
-        # Should not raise
-        acc.handle_message(f"{PREFIX}/core/door", "OPEN")
 
 
 # ---------------------------------------------------------------------------
@@ -1033,9 +78,7 @@ class TestHomieCallbacks:
 
 
 class TestSpanMqttClientProtocol:
-    def test_capabilities(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
+    def test_capabilities(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p")
         client = SpanMqttClient(
             host="192.168.1.1",
@@ -1052,116 +95,75 @@ class TestSpanMqttClientProtocol:
 
 
 # ---------------------------------------------------------------------------
-# SpanMqttClient — relay and priority control
+# SpanMqttClient — relay, priority and islanding-assertion control
 # ---------------------------------------------------------------------------
 
+REFERENCE_PANEL = "example-40t-001"
+"""The root of the reference parent/child capture."""
 
-CONTROLLED_CIRCUIT = "aabbccdd112233445566778899001122"
+CONTROLLED_CIRCUIT = "0ab966b95f92a6a51ec548485aa85f54"
+"""Kitchen Lights in the reference capture, whose relay and priority are declared settable.
+
+The declaration matters: a circuit the panel never published, or published as
+not settable, is refused, so a publishing test on one would be asserting that
+a write the panel never offered reaches the wire.
+"""
 
 
-def _adapter_carrying_the_controlled_circuit() -> SchemaZeroAdapter:
-    """A flat adapter whose panel has actually declared the circuit under test.
-
-    The description matters: a circuit the panel never published is refused, so
-    a publishing test that skipped it would be asserting that a write to an
-    unknown id reaches the wire.
-    """
-    adapter = SchemaZeroAdapter(serial_number=SERIAL, schema=flat_schema(32))
-    adapter.handle_message(f"{PREFIX}/$description", _make_description({CONTROLLED_CIRCUIT: {"type": TYPE_CIRCUIT}}))
-    adapter.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-    return adapter
+def _client(serial_number: str = REFERENCE_PANEL) -> SpanMqttClient:
+    config = MqttClientConfig(broker_host="h", username="u", password="p")
+    return SpanMqttClient(
+        host="192.168.1.1",
+        serial_number=serial_number,
+        broker_config=config,
+        control_deadlines=FAST_CONTROL_DEADLINES,
+    )
 
 
 class TestSpanMqttClientControl:
     @pytest.mark.asyncio
-    async def test_set_circuit_relay_publishes(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        client._adapter = _adapter_carrying_the_controlled_circuit()
-
+    async def test_set_circuit_relay_publishes(self) -> None:
+        client = _client()
+        client._adapter = replay(parent_child_tree(), REFERENCE_PANEL)
         mock_bridge = acking_bridge()
         client._bridge = mock_bridge
 
         await client.set_circuit_relay(CONTROLLED_CIRCUIT, "OPEN")
 
-        mock_bridge.publish.assert_called_once_with(
-            f"{TOPIC_PREFIX}/{SERIAL}/aabbccdd112233445566778899001122/relay/set",
-            "OPEN",
-        )
+        mock_bridge.publish.assert_called_once_with(f"ebus/5/{CONTROLLED_CIRCUIT}/switch/relay/set", "OPEN")
 
     @pytest.mark.asyncio
-    async def test_set_circuit_priority_publishes(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        client._adapter = _adapter_carrying_the_controlled_circuit()
-
+    async def test_set_circuit_priority_publishes(self) -> None:
+        client = _client()
+        client._adapter = replay(parent_child_tree(), REFERENCE_PANEL)
         mock_bridge = acking_bridge()
         client._bridge = mock_bridge
 
         await client.set_circuit_priority(CONTROLLED_CIRCUIT, "NEVER")
 
-        mock_bridge.publish.assert_called_once_with(
-            f"{TOPIC_PREFIX}/{SERIAL}/aabbccdd112233445566778899001122/shed-priority/set",
-            "NEVER",
-        )
+        mock_bridge.publish.assert_called_once_with(f"ebus/5/{CONTROLLED_CIRCUIT}/load-shed/priority/set", "NEVER")
 
     @pytest.mark.asyncio
-    async def test_set_dominant_power_source_publishes(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        client._adapter = SchemaZeroAdapter(serial_number=SERIAL, schema=flat_schema(32))
-
-        # Populate the homie description so core node is known
-        desc = _make_description(_core_description())
-        client._adapter.handle_message(f"{PREFIX}/$state", HOMIE_STATE_READY)
-        client._adapter.handle_message(f"{PREFIX}/$description", desc)
-
+    async def test_set_dominant_power_source_publishes_the_islanding_assertion(self) -> None:
+        """The published vocabulary (`BATTERY`) translated to the panel's (`OFF_GRID`)."""
+        client = _client()
+        client._adapter = replay(parent_child_tree(), REFERENCE_PANEL)
         mock_bridge = acking_bridge()
         client._bridge = mock_bridge
 
         await client.set_dominant_power_source("BATTERY")
 
         mock_bridge.publish.assert_called_once_with(
-            f"{TOPIC_PREFIX}/{SERIAL}/core/dominant-power-source/set",
-            "BATTERY",
+            f"ebus/5/{REFERENCE_PANEL}/shed/asserted-islanding-state/set",
+            "OFF_GRID",
         )
 
     @pytest.mark.asyncio
-    async def test_set_dominant_power_source_no_core_node_raises(self):
-        from span_panel_api.exceptions import SpanPanelServerError
-        from span_panel_api.mqtt.client import SpanMqttClient
+    async def test_set_dominant_power_source_without_a_settable_assertion_raises(self) -> None:
+        """A panel that declares no settable assertion has no write to aim at."""
+        client = _client(PANEL_ID)
+        client._adapter = replay(tree(panel()), PANEL_ID)
 
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        client._adapter = SchemaZeroAdapter(serial_number=SERIAL, schema=flat_schema(32))
-
-        # No description loaded — core node not found
         with pytest.raises(SpanPanelServerError, match="no settable dominant power source control"):
             await client.set_dominant_power_source("GRID")
 
@@ -1173,66 +175,32 @@ class TestSpanMqttClientControl:
 
 class TestSpanMqttClientSnapshot:
     @pytest.mark.asyncio
-    async def test_get_snapshot_returns_homie_state(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        client._adapter = SchemaZeroAdapter(serial_number=SERIAL, schema=flat_schema(32))
+    async def test_get_snapshot_returns_homie_state(self) -> None:
+        client = _client(PANEL_ID)
+        client._adapter = replay(tree(panel()), PANEL_ID)
         client._bridge = _ConnectedBridge()
-
-        # Manually ready the adapter
-        client._adapter.handle_message(f"{PREFIX}/$state", "ready")
-        client._adapter.handle_message(f"{PREFIX}/$description", _make_description(_core_description()))
-        client._adapter.handle_message(f"{PREFIX}/core/software-version", "test-fw")
         # Fed directly rather than through `_on_message`, so the readiness gate
         # is passed explicitly.
         await client._settle(client._adapter)
 
         snapshot = await client.get_snapshot()
-        assert snapshot.serial_number == SERIAL
-        assert snapshot.firmware_version == "test-fw"
+        assert snapshot.serial_number == PANEL_ID
+        assert snapshot.firmware_version == FIRMWARE_VERSION
 
     @pytest.mark.asyncio
-    async def test_ping_false_no_bridge(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-        assert await client.ping() is False
+    async def test_ping_false_no_bridge(self) -> None:
+        assert await _client().ping() is False
 
     @pytest.mark.asyncio
-    async def test_ping_true_when_connected_and_ready(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
-        config = MqttClientConfig(broker_host="h", username="u", password="p")
-        client = SpanMqttClient(
-            host="192.168.1.1",
-            serial_number=SERIAL,
-            broker_config=config,
-            control_deadlines=FAST_CONTROL_DEADLINES,
-        )
-
+    async def test_ping_true_when_connected_and_ready(self) -> None:
+        client = _client(PANEL_ID)
         mock_bridge = MagicMock()
         mock_bridge.is_connected.return_value = True
         # ping() consults this first: a MagicMock would answer with a Mock, which
         # is neither None nor raisable.
         mock_bridge.fatal_error = None
         client._bridge = mock_bridge
-        client._adapter = SchemaZeroAdapter(serial_number=SERIAL, schema=flat_schema(32))
-
-        client._adapter.handle_message(f"{PREFIX}/$state", "ready")
-        client._adapter.handle_message(f"{PREFIX}/$description", _make_description(_core_description()))
+        client._adapter = replay(tree(panel()), PANEL_ID)
 
         assert await client.ping() is True
 
@@ -1244,9 +212,7 @@ class TestSpanMqttClientSnapshot:
 
 class TestSpanMqttClientStreaming:
     @pytest.mark.asyncio
-    async def test_register_and_unregister_snapshot_callback(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
+    async def test_register_and_unregister_snapshot_callback(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p")
         client = SpanMqttClient(
             host="192.168.1.1",
@@ -1262,9 +228,7 @@ class TestSpanMqttClientStreaming:
         assert len(client._snapshot_callbacks) == 0
 
     @pytest.mark.asyncio
-    async def test_start_stop_streaming(self):
-        from span_panel_api.mqtt.client import SpanMqttClient
-
+    async def test_start_stop_streaming(self) -> None:
         config = MqttClientConfig(broker_host="h", username="u", password="p")
         client = SpanMqttClient(
             host="192.168.1.1",
@@ -1278,253 +242,3 @@ class TestSpanMqttClientStreaming:
         assert client._streaming is True
         await client.stop_streaming()
         assert client._streaming is False
-
-
-# ---------------------------------------------------------------------------
-# AsyncMqttBridge — construction
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — edge cases
-# ---------------------------------------------------------------------------
-
-
-class TestHomieEdgeCases:
-    def test_invalid_description_json(self):
-        acc_local = HomiePropertyAccumulator(SERIAL)
-        consumer = HomieDeviceConsumer(acc_local, panel_size=32)
-        acc_local.handle_message(f"{PREFIX}/$state", "ready")
-        acc_local.handle_message(f"{PREFIX}/$description", "not-json{{{")
-        assert not consumer.is_ready()
-
-    def test_empty_property_values(self):
-        """Circuit with no properties should still build, reporting absence.
-
-        This is the `SpanPanel/span#259` window itself: the device has described
-        its nodes and published no value behind any of them. Descriptive fields
-        fall back to a placeholder a consumer can render, but a *reading* has no
-        honest placeholder — `0.0` is a measurement the panel never made, and a
-        consumer compensating for counter resets cannot tell it from one.
-        """
-        acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.name == ""
-        assert circuit.relay_state == "UNKNOWN"
-        assert circuit.instant_power_w is None
-        assert circuit.consumed_energy_wh is None
-        assert circuit.produced_energy_wh is None
-        assert circuit.tabs == []
-
-    def test_multiple_circuits(self):
-        nodes = {
-            "core": {"type": TYPE_CORE},
-            "aaaaaaaa-1111-2222-3333-444444444444": {"type": TYPE_CIRCUIT},
-            "bbbbbbbb-5555-6666-7777-888888888888": {"type": TYPE_CIRCUIT},
-        }
-        acc, consumer = _build_ready_consumer(nodes)
-        acc.handle_message(f"{PREFIX}/aaaaaaaa-1111-2222-3333-444444444444/name", "Circuit A")
-        acc.handle_message(f"{PREFIX}/bbbbbbbb-5555-6666-7777-888888888888/name", "Circuit B")
-
-        snapshot = consumer.build_snapshot()
-        assert len(snapshot.circuits) == 2
-        assert snapshot.circuits["aaaaaaaa11112222333344444444444" + "4"].name == "Circuit A"
-        assert snapshot.circuits["bbbbbbbb55556666777788888888888" + "8"].name == "Circuit B"
-
-    def test_current_and_breaker_none_when_empty(self):
-        acc, consumer = _build_ready_consumer()
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.current_a is None
-        assert circuit.breaker_rating_a is None
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — circuit tab derivation
-# ---------------------------------------------------------------------------
-
-
-class TestCircuitTabs:
-    """Tests for single-pole and dipole tab derivation."""
-
-    def test_single_pole_tabs(self):
-        """Single-pole circuit gets tabs = [space]."""
-        nodes = {
-            "core": {"type": TYPE_CORE},
-            "aaaaaaaa-1111-2222-3333-444444444444": {"type": TYPE_CIRCUIT},
-        }
-        acc, consumer = _build_ready_consumer(nodes)
-        node = "aaaaaaaa-1111-2222-3333-444444444444"
-        acc.handle_message(f"{PREFIX}/{node}/space", "3")
-        acc.handle_message(f"{PREFIX}/{node}/dipole", "false")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aaaaaaaa111122223333444444444444"]
-        assert circuit.tabs == [3]
-
-    def test_dipole_tabs(self):
-        """Dipole circuit gets tabs = [space, space + 2] (same bus bar side)."""
-        nodes = {
-            "core": {"type": TYPE_CORE},
-            "aaaaaaaa-1111-2222-3333-444444444444": {"type": TYPE_CIRCUIT},
-        }
-        acc, consumer = _build_ready_consumer(nodes)
-        node = "aaaaaaaa-1111-2222-3333-444444444444"
-        acc.handle_message(f"{PREFIX}/{node}/space", "11")
-        acc.handle_message(f"{PREFIX}/{node}/dipole", "true")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aaaaaaaa111122223333444444444444"]
-        assert circuit.tabs == [11, 13]
-
-    def test_dipole_even_side(self):
-        """Dipole on even bus bar: [30, 32]."""
-        nodes = {
-            "core": {"type": TYPE_CORE},
-            "aaaaaaaa-1111-2222-3333-444444444444": {"type": TYPE_CIRCUIT},
-        }
-        acc, consumer = _build_ready_consumer(nodes)
-        node = "aaaaaaaa-1111-2222-3333-444444444444"
-        acc.handle_message(f"{PREFIX}/{node}/space", "30")
-        acc.handle_message(f"{PREFIX}/{node}/dipole", "true")
-
-        snapshot = consumer.build_snapshot()
-        circuit = snapshot.circuits["aaaaaaaa111122223333444444444444"]
-        assert circuit.tabs == [30, 32]
-
-
-# ---------------------------------------------------------------------------
-# HomieDeviceConsumer — EVSE metadata
-# ---------------------------------------------------------------------------
-
-
-class TestHomieEVSEMetadata:
-    def test_evse_metadata_parsed(self):
-        """All 9 EVSE properties are extracted into the snapshot."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "evse-0": {"type": TYPE_EVSE},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/evse-0/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/evse-0/status", "CHARGING")
-        acc.handle_message(f"{PREFIX}/evse-0/lock-state", "LOCKED")
-        acc.handle_message(f"{PREFIX}/evse-0/advertised-current", "32.0")
-        acc.handle_message(f"{PREFIX}/evse-0/vendor-name", "SPAN")
-        acc.handle_message(f"{PREFIX}/evse-0/product-name", "SPAN Drive")
-        acc.handle_message(f"{PREFIX}/evse-0/part-number", "SPN-DRV-001")
-        acc.handle_message(f"{PREFIX}/evse-0/serial-number", "SN12345")
-        acc.handle_message(f"{PREFIX}/evse-0/software-version", "2.1.0")
-
-        snapshot = consumer.build_snapshot()
-        assert "evse-0" in snapshot.evse
-        evse = snapshot.evse["evse-0"]
-        assert evse.node_id == "evse-0"
-        assert evse.feed_circuit_id == "aabbccdd112233445566778899001122"
-        assert evse.status == "CHARGING"
-        assert evse.lock_state == "LOCKED"
-        assert evse.advertised_current_a == 32.0
-        assert evse.vendor_name == "SPAN"
-        assert evse.model == "SPAN Drive"
-        assert evse.part_number == "SPN-DRV-001"
-        assert evse.serial_number == "SN12345"
-        assert evse.software_version == "2.1.0"
-
-    def test_evse_reports_no_charge_limit_range(self):
-        """Flat EVSE types declare no charge-current limit, so no range: None, never a guessed one."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "evse-0": {"type": TYPE_EVSE},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/evse-0/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/evse-0/advertised-current", "32.0")
-
-        evse = consumer.build_snapshot().evse["evse-0"]
-        assert evse.charge_current_limit_minimum_a is None
-        assert evse.charge_current_limit_maximum_a is None
-
-    def test_evse_multiple_devices(self):
-        """Two EVSE nodes produce two snapshot entries."""
-        circ_a = "aaaaaaaa-1111-2222-3333-444444444444"
-        circ_b = "bbbbbbbb-1111-2222-3333-444444444444"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circ_a: {"type": TYPE_CIRCUIT},
-                circ_b: {"type": TYPE_CIRCUIT},
-                "evse-0": {"type": TYPE_EVSE},
-                "evse-1": {"type": TYPE_EVSE},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/evse-0/feed", circ_a)
-        acc.handle_message(f"{PREFIX}/evse-0/status", "CHARGING")
-        acc.handle_message(f"{PREFIX}/evse-1/feed", circ_b)
-        acc.handle_message(f"{PREFIX}/evse-1/status", "AVAILABLE")
-
-        snapshot = consumer.build_snapshot()
-        assert len(snapshot.evse) == 2
-        assert snapshot.evse["evse-0"].status == "CHARGING"
-        assert snapshot.evse["evse-1"].status == "AVAILABLE"
-
-    def test_evse_no_node(self):
-        """Empty dict when no EVSE commissioned."""
-        acc, consumer = _build_ready_consumer({"core": {"type": TYPE_CORE}})
-        snapshot = consumer.build_snapshot()
-        assert snapshot.evse == {}
-
-    def test_evse_partial_metadata(self):
-        """Missing optional fields are None."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "evse-0": {"type": TYPE_EVSE},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/evse-0/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/evse-0/status", "AVAILABLE")
-
-        snapshot = consumer.build_snapshot()
-        evse = snapshot.evse["evse-0"]
-        assert evse.status == "AVAILABLE"
-        assert evse.lock_state == "UNKNOWN"
-        assert evse.advertised_current_a is None
-        assert evse.vendor_name is None
-        assert evse.model is None
-        assert evse.part_number is None
-        assert evse.serial_number is None
-        assert evse.software_version is None
-
-    def test_evse_feed_still_annotates_circuit(self):
-        """Existing feed annotation still works alongside new EVSE snapshot."""
-        circuit_uuid = "aabbccdd-1122-3344-5566-778899001122"
-        acc, consumer = _build_ready_consumer(
-            {
-                "core": {"type": TYPE_CORE},
-                circuit_uuid: {"type": TYPE_CIRCUIT},
-                "evse-0": {"type": TYPE_EVSE},
-            }
-        )
-        acc.handle_message(f"{PREFIX}/evse-0/feed", circuit_uuid)
-        acc.handle_message(f"{PREFIX}/evse-0/relative-position", "IN_PANEL")
-        acc.handle_message(f"{PREFIX}/evse-0/status", "CHARGING")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/name", "EV Charger")
-        acc.handle_message(f"{PREFIX}/{circuit_uuid}/space", "10")
-
-        snapshot = consumer.build_snapshot()
-        # Circuit should be annotated with device_type=evse
-        circuit = snapshot.circuits["aabbccdd112233445566778899001122"]
-        assert circuit.device_type == "evse"
-        assert circuit.relative_position == "IN_PANEL"
-        # EVSE snapshot should also be populated
-        assert "evse-0" in snapshot.evse
-        assert snapshot.evse["evse-0"].status == "CHARGING"

@@ -38,16 +38,14 @@ repos:
     hooks:
       # Run formatter first - exclude tests to avoid conflicts with black
       #
-      # `scripts/` is excluded except for `capture_parent_child_reference.py`, which
-      # produces the fixture the schema_1 suite is written against and is held to the
-      # library's standard; the hand-run tools beside it are not. `pyproject.toml`
-      # names the same exclusions for a bare `ruff check .`.
+      # `scripts/` is formatted and linted like the library (black skips it, so
+      # ruff-format is its only formatter); `pyproject.toml` allows `print` there.
       - id: ruff-format
-        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|scripts/(?!capture_parent_child_reference\.py$).*|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
-      # Then linter - exclude tests and the hand-run scripts from strict linting
+        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
+      # Then linter - exclude tests from strict linting
       - id: ruff-check
         args: ['--fix']
-        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|scripts/(?!capture_parent_child_reference\.py$).*|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
+        exclude: '^src/span_panel_api/generated_client/.*|generate_client\.py|tests/.*|\..*_cache/.*|dist/.*|venv/.*|\.venv/.*|^examples/.*'
 
   # Black for line length handling and test file formatting
   - repo: https://github.com/psf/black
@@ -148,7 +146,7 @@ repos:
     hooks:
       - id: vulture
         name: vulture
-        entry: bash -c 'uv run vulture src/span_panel_api/ packages/schema-0/src/span_panel_api_schema_0/ packages/schema-1/src/span_panel_api_schema_1/ --min-confidence 80'
+        entry: bash -c 'uv run vulture src/span_panel_api/ packages/schema-1/src/span_panel_api_schema_1/ --min-confidence 80'
         language: system
         types: [python]
         pass_filenames: false
@@ -171,6 +169,6 @@ repos:
         name: coverage summary
         entry: bash
         language: system
-        args: ['-c', 'output=$(uv run pytest tests/ --cov=src/span_panel_api --cov=packages/schema-0/src/span_panel_api_schema_0 --cov=packages/schema-1/src/span_panel_api_schema_1 --cov-config=pyproject.toml --cov-fail-under=85 -q 2>&1); status=$?; echo "$output"; exit "$status"']
+        args: ['-c', 'output=$(uv run pytest tests/ --cov=src/span_panel_api --cov=packages/schema-1/src/span_panel_api_schema_1 --cov-config=pyproject.toml --cov-fail-under=85 -q 2>&1); status=$?; echo "$output"; exit "$status"']
         pass_filenames: false
         verbose: true

@@ -18,15 +18,12 @@ pip install "span-panel-api[schema-1]"
 
 Installing this package is what makes parent/child panels work. `span-panel-api` on its own will connect and then raise `SpanPanelAdapterMissingError` naming the adapter it could not find.
 
-A consumer that wants to support panels on either schema installs both adapters, and dispatch happens at runtime, per panel, from the `data-model-version` the panel reports:
-
-```console
-pip install "span-panel-api[schema-0,schema-1]"
-```
+It is the only adapter. A panel on flat firmware, which publishes no `data-model-version`, is refused with `SpanPanelFlatSchemaUnsupportedError` from `span-panel-api` 3.11.0 on; such a panel stays on `span-panel-api` 3.10.x with `span-panel-api-schema-0`
+1.3.0.
 
 ## What it parses
 
-`SchemaOneAdapter` maps the device tree onto the same `SpanPanelSnapshot` the flat adapter produces — circuits, both lugs devices, every BESS, PV and EVSE — plus the surface that only exists under the parent/child model:
+`SchemaOneAdapter` maps the device tree onto `SpanPanelSnapshot` — circuits, both lugs devices, every BESS, PV and EVSE — plus the surface that only exists under the parent/child model:
 
 - **The MID** (`SpanPanelSnapshot.mid`). The enclosure model puts the `grid` capability on a Microgrid Interconnect Device rather than on the enclosure, so islanding state, grid state and the grid-forming entity live there.
 - **Adopted devices** (`SpanPanelSnapshot.adopted_devices`). A device type this parser models nothing for is reported whole — identity and readings — rather than dropped. The schema is explicitly vendor-extensible, so an unmodelled device is an expected

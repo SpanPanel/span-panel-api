@@ -195,6 +195,11 @@ EXPECTED_PUBLIC_API = {
     # unchanged, only the path a consumer imports it by.
     "SpanPanelAdapterIncompatibleError",
     "SpanPanelAdapterMissingError",
+    # Added 2026-12-12 (3.11.0): the refusal of a flat-firmware panel, once the
+    # flat adapter was retired. A subclass of SpanPanelAdapterMissingError that
+    # keeps `needed == "schema_0"`, so an except clause that read a missing flat
+    # adapter as a flat panel goes on doing so.
+    "SpanPanelFlatSchemaUnsupportedError",
     "SpanPanelAuthError",
     # Added 2026-08-25 (3.1.0): the one connection failure this library will not
     # retry, because retrying it means waiting to succeed against whatever is

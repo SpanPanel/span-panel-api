@@ -14,10 +14,8 @@ import logging
 
 import pytest
 
-from conftest import flat_schema
 from reference_payloads.schema_one import parent_child_tree, replay
 from reference_payloads.synthetic_trees import PANEL_ID, battery, evse, hosted_circuit, panel, tree, without_values
-from span_panel_api_schema_0 import SchemaZeroAdapter
 from span_panel_api_schema_1.adapter import FEED_GRACE_S
 
 _MODEL = "info/model"
@@ -36,13 +34,6 @@ def test_a_tree_without_a_battery_reports_absent() -> None:
     snapshot = replay(tree(panel(), hosted_circuit("c-1", (1,))), PANEL_ID).build_snapshot()
 
     assert snapshot.battery.present is False
-
-
-def test_a_flat_panel_does_not_answer_battery_presence() -> None:
-    """The flat schema has no device for a battery, so it cannot say whether one is there."""
-    adapter = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40))
-
-    assert adapter.build_snapshot().battery.present is None
 
 
 def test_the_reference_tree_reports_its_battery_present() -> None:

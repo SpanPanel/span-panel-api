@@ -7,6 +7,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the **last public release**, never against the beta before it. What one
 beta corrected in an earlier beta does not appear at all: from the point of view of somebody upgrading between released versions, it never happened.
 
+## [3.11.0]
+
+Flat-schema firmware is no longer supported, and the readiness gate waits for a panel's device tree to stop changing before it hands out a snapshot. **Install `span-panel-api-schema-1` 1.7.0 with this release**: `SchemaAdapter` gains a required member.
+
+### Added
+
+- **`SpanEvseSnapshot.device_id` is the charger's wire device id**, filled by `span-panel-api-schema-1` 1.7.0 or newer, so a consumer can recognise a charger whose `evse` key moves between its device id and its serial.
+
+### Changed
+
+- **A panel on flat firmware is refused with the new `SpanPanelFlatSchemaUnsupportedError`**, a `SpanPanelAdapterMissingError` whose `needed` is still `schema_0`, before any installed adapter is loaded, so a leftover `span-panel-api-schema-0` is never
+  imported.
+- **BREAKING FOR IMPLEMENTERS: `SchemaAdapter` gains a required `structural_generation()` member**, a count that moves whenever a device's `$state` changes, its `$description` arrives, or a device appears or is removed, so an adapter without it, including
+  `span-panel-api-schema-1` before 1.7.0, is refused at discovery with a named error.
+- **`span_panel_api.adapters.DEFAULT_ADAPTER_KEY` is renamed `FLAT_SCHEMA_KEY`**, the key a flat panel is refused under, so code that imports the old name must use the new one.
+- **The `schema-1` extra requires `span-panel-api-schema-1` 1.7.0 or newer**, the adapter that answers `structural_generation()`.
+- **`connect()` and each bridge rebuild take up to about a second longer**, the time the readiness gate spends confirming that the panel's device tree has stopped changing.
+
+### Removed
+
+- **Flat-schema (`schema-0`) firmware is no longer supported by this release and the `schema-0` extra is gone**, so a panel still on flat firmware stays on `span-panel-api` 3.10.x with `span-panel-api-schema-0` 1.3.0, which remain on PyPI.
+
+### Fixed
+
+- **The first snapshot after `connect()` or a bridge rebuild is of the panel's whole device tree**, where a panel announcing its devices one at a time could have one served with circuits or devices missing, because the readiness gate now waits until the
+  tree has been ready and unchanged for half a second, within the existing 10-second limit.
+
 ## [3.10.0]
 
 Snapshots carry every battery a panel declares, more of what its circuits and lugs declare, the number of units behind each battery and inverter, and a fingerprint of the declared device tree, which `span-panel-api-schema-1` 1.6.0 or newer fills.

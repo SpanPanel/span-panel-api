@@ -9,12 +9,14 @@ resolution of ``schema_1`` drags in the eBus SDK and jsonschema — measured at
 two seconds on a cold import cache.
 
 So only the key the panel actually reports is ever imported. An earlier version
-resolved the whole group up front to build one registry, which meant every flat
-panel paid for the parent/child parser it would never call — undoing the
-containment schema-1's own packaging sets up, where the SDK dependency is
-isolated to that distribution precisely so a flat install stays clear of it.
-Under redispatch both adapters are the normal install, so "installed" stopped
-implying "used" and eager resolution stopped being defensible.
+resolved the whole group up front to build one registry, which meant every
+panel paid for every parser installed beside its own, whether or not it would
+ever call it. "Installed" does not imply "used", so resolution stays lazy.
+
+The flat schema's key is the one exception: it is refused by name before
+any adapter is imported, because no release of its adapter can be driven by
+this bootstrap (see `FLAT_SCHEMA_KEY`). Only the entry-point names are read,
+to list what is installed in the error.
 
 Both steps cache for the life of the process. A venv change needs a restart
 regardless, so nothing here can go stale while it matters.
@@ -30,7 +32,11 @@ from importlib.metadata import EntryPoint, entry_points
 import logging
 from typing import TypeGuard
 
-from span_panel_api.exceptions import SpanPanelAdapterIncompatibleError, SpanPanelAdapterMissingError
+from span_panel_api.exceptions import (
+    SpanPanelAdapterIncompatibleError,
+    SpanPanelAdapterMissingError,
+    SpanPanelFlatSchemaUnsupportedError,
+)
 from span_panel_api.protocol import ADAPTER_CONTRACT_VERSION, SchemaAdapter
 
 _LOGGER = logging.getLogger(__name__)
@@ -78,11 +84,14 @@ def _derive_required_members(protocol: type) -> tuple[str, ...]:
 
 _REQUIRED_MEMBERS: tuple[str, ...] = _derive_required_members(SchemaAdapter)
 
-# The adapter key for panels that publish no data-model-version. This is a
-# bootstrap-level fact — Tier 1 dispatch reads absence as "flat schema" — not an
-# import of the flat adapter. The bootstrap knows the *name*; whether anything
-# answers to it is entry-point discovery's problem.
-DEFAULT_ADAPTER_KEY = "schema_0"
+# The key Tier 1 dispatch selects for a panel that publishes no
+# data-model-version: the flat schema. Its adapter, span-panel-api-schema-0, was
+# retired in 3.11.0, so `resolve_adapter` refuses this key by name rather than
+# looking for a package to answer it. A leftover schema-0 install cannot be
+# driven -- it predates `SchemaAdapter.structural_generation` -- and naming it a
+# mismatched pair to upgrade would send its user after a release that will not
+# come.
+FLAT_SCHEMA_KEY = "schema_0"
 
 
 def _is_adapter_class(loaded: object) -> TypeGuard[type[SchemaAdapter]]:
@@ -221,7 +230,17 @@ def resolve_adapter(key: str, reason: str) -> type[SchemaAdapter]:
 
     Absent and rejected stay distinct: nothing registers the key at all, versus
     something does and cannot be driven. Same absence, opposite remedies.
+
+    The flat schema's key is a third answer, given before either is looked
+    for: this library no longer parses that schema, whatever is installed.
+
+    Raises:
+        SpanPanelFlatSchemaUnsupportedError: `key` is the flat schema's.
+        SpanPanelAdapterMissingError: Nothing registers `key`.
+        SpanPanelAdapterIncompatibleError: Something does, and cannot be driven.
     """
+    if key == FLAT_SCHEMA_KEY:
+        raise SpanPanelFlatSchemaUnsupportedError(needed=key, reason=reason, available=installed_adapter_keys())
     if (cached := _ADAPTERS.get(key)) is not None:
         return cached
     if (cached_defect := _REJECTED.get(key)) is not None:

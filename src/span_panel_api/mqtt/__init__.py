@@ -1,6 +1,6 @@
 """SPAN Panel MQTT/Homie transport.
 
-Schema-agnostic: nothing here imports a parsing implementation. The flat-schema
+Schema-agnostic: nothing here imports a parsing implementation. A schema's
 parser is reached only through the `span_panel_api.schema_adapters` entry point.
 """
 

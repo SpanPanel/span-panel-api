@@ -11,7 +11,8 @@ summed.
 
 from __future__ import annotations
 
-from conftest import flat_schema
+from dataclasses import fields
+
 from reference_payloads.schema_one import parent_child_tree, replay
 from reference_payloads.synthetic_trees import (
     PANEL_ID,
@@ -24,7 +25,6 @@ from reference_payloads.synthetic_trees import (
 )
 from span_panel_api import SpanPanelSnapshot, shared_meter_groups
 from span_panel_api.models import device_id_order
-from span_panel_api_schema_0 import SchemaZeroAdapter
 
 _REFERENCE_PANEL = "example-40t-001"
 
@@ -108,13 +108,6 @@ def test_the_reference_tree_shares_nothing() -> None:
     assert shared_meter_groups(snapshot.circuits) == {}
 
 
-def test_a_flat_panel_shares_nothing() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert all(circuit.meter_shared_with is None for circuit in snapshot.circuits.values())
-    assert shared_meter_groups(snapshot.circuits) == {}
-
-
 # --- whether a panel publishes shared meters structurally ---------------------
 
 
@@ -153,11 +146,11 @@ def test_the_reference_tree_declares_no_shared_meter_list() -> None:
 
 
 def test_an_adapter_that_does_not_say_reads_unknown() -> None:
-    """The flat adapter sets nothing, as an adapter older than the field would not.
+    """An adapter that sets nothing, as one older than the field would not, leaves it unknown.
 
     `False` there would tell a consumer the panel does not describe its
     multi-load breakers, which nothing has said.
     """
-    flat = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
+    default = {field.name: field.default for field in fields(SpanPanelSnapshot)}["publishes_shared_meters"]
 
-    assert flat.publishes_shared_meters is None
+    assert default is None

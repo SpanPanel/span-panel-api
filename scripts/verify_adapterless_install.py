@@ -30,23 +30,23 @@ def _fail(message: str) -> None:
 def main() -> None:
     # 1. The transport must import. Before the split this raised
     #    ModuleNotFoundError, because mqtt/__init__ and mqtt/client both reached
-    #    into _impl/schema_0 at module scope.
+    #    into the flat parser at module scope.
     try:
-        import span_panel_api  # noqa: F401
+        import span_panel_api
         from span_panel_api.mqtt.client import SpanMqttClient
     except ModuleNotFoundError as exc:
         _fail(f"bootstrap import reaches an adapter package: {exc}")
 
     # 2. No adapter should be registered. If one is, the bootstrap wheel is
     #    still carrying the entry point and the split did not actually happen.
-    from span_panel_api.adapters import DEFAULT_ADAPTER_KEY, installed_adapter_keys
+    from span_panel_api.adapters import FLAT_SCHEMA_KEY, installed_adapter_keys
 
     if keys := installed_adapter_keys():
         _fail(f"bootstrap-only install registers adapters {keys}; the entry point did not move")
 
     # 3. Constructing a client must still work — only building a parser needs an
     #    adapter. This is what keeps the failure at an actionable point.
-    from span_panel_api.exceptions import SpanPanelAdapterMissingError
+    from span_panel_api.exceptions import SpanPanelAdapterMissingError, SpanPanelFlatSchemaUnsupportedError
     from span_panel_api.mqtt.models import MqttClientConfig
 
     client = SpanMqttClient(
@@ -56,12 +56,34 @@ def main() -> None:
     )
 
     # 4. Building a parser must raise the named error, not an opaque one, and
-    #    must say which adapter was wanted. A flat schema is used because that
-    #    is the case a bootstrap-only install is expected to fail on: every
-    #    panel in the field today reports no data-model-version, so dispatch
-    #    asks for the default key and finds nothing providing it.
+    #    must say which adapter was wanted. A parent/child schema is the case a
+    #    bootstrap-only install is expected to fail on: dispatch asks for
+    #    `schema_1` and finds nothing providing it.
     from span_panel_api.models import V2HomieSchema
 
+    parent_child_schema = V2HomieSchema(
+        firmware_version="spanos2/r202633/01",
+        types_schema_hash="sha256:0000000000000000",
+        types={},
+        data_model_version="1.0",
+    )
+
+    try:
+        client._build_adapter(parent_child_schema)  # pylint: disable=protected-access
+    except SpanPanelFlatSchemaUnsupportedError as exc:
+        _fail(f"a parent/child schema was refused as flat: {exc}")
+    except SpanPanelAdapterMissingError as exc:
+        if exc.needed != "schema_1":
+            _fail(f"error names adapter {exc.needed!r}, expected 'schema_1'")
+        if exc.available:
+            _fail(f"error reports installed adapters {exc.available} in a bootstrap-only install")
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        _fail(f"expected SpanPanelAdapterMissingError, got {type(exc).__name__}: {exc}")
+    else:
+        _fail("building a parser with no adapter installed did not raise")
+
+    # 5. A flat panel is refused by name, as flat, before anything installed is
+    #    looked at: no release from 3.11.0 on parses the flat schema.
     flat_schema = V2HomieSchema(
         firmware_version="spanos2/r202603/05",
         types_schema_hash="sha256:0000000000000000",
@@ -70,17 +92,17 @@ def main() -> None:
 
     try:
         client._build_adapter(flat_schema)  # pylint: disable=protected-access
-    except SpanPanelAdapterMissingError as exc:
-        if exc.needed != DEFAULT_ADAPTER_KEY:
-            _fail(f"error names adapter {exc.needed!r}, expected {DEFAULT_ADAPTER_KEY!r}")
-        if exc.available:
-            _fail(f"error reports installed adapters {exc.available} in a bootstrap-only install")
+    except SpanPanelFlatSchemaUnsupportedError as exc:
+        if exc.needed != FLAT_SCHEMA_KEY:
+            _fail(f"flat refusal names adapter {exc.needed!r}, expected {FLAT_SCHEMA_KEY!r}")
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        _fail(f"expected SpanPanelAdapterMissingError, got {type(exc).__name__}: {exc}")
+        _fail(f"expected SpanPanelFlatSchemaUnsupportedError, got {type(exc).__name__}: {exc}")
     else:
-        _fail("building a parser with no adapter installed did not raise")
+        _fail("building a parser for a flat panel did not raise")
 
-    print(f"OK: span-panel-api {span_panel_api.__version__} imports and fails by name with no adapter installed")
+    print(
+        f"OK: span-panel-api {span_panel_api.__version__} imports, fails by name with no adapter installed, and refuses flat"
+    )
 
 
 if __name__ == "__main__":

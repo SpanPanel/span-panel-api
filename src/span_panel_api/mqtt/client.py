@@ -29,6 +29,7 @@ from ..exceptions import (
     SpanPanelAdapterMissingError,
     SpanPanelConnectionError,
     SpanPanelError,
+    SpanPanelFlatSchemaUnsupportedError,
     SpanPanelSchemaVersionError,
     SpanPanelServerError,
     SpanPanelStaleDataError,
@@ -61,10 +62,32 @@ LOCK_STATE_LOCKED = "LOCKED"
 LOCK_STATE_UNLOCKED = "UNLOCKED"
 """The `switch/lock-state` value that unlocks it."""
 
-# How long to wait for circuit name properties after device ready.
-# Retained messages typically arrive within 1-2s, but allow headroom.
-_CIRCUIT_NAMES_TIMEOUT_S = 10.0
-_CIRCUIT_NAMES_POLL_INTERVAL_S = 0.25
+# How long a tree may take to settle after its ready edge: its labels arrived and
+# its structure quiet. Retained messages typically arrive within 1-2s, but allow
+# headroom. Expiry is not fatal; the tree is served as it is.
+_SETTLE_TIMEOUT_S = 10.0
+_SETTLE_POLL_INTERVAL_S = 0.25
+
+_TREE_QUIET_S = 0.5
+"""How long a tree must go without a structural event before the gate opens for it.
+
+A producer that builds its tree on a live connection is complete at many
+instants before its last: ebus-sdk cycles a parent through `init`, a
+`$description` and `ready` once per child it adds, so the root is ready, with
+every device it declares described, after its very first description, which
+declares none. A gate opened there serves an empty panel.
+
+Sized from PanelBench's start-up stream, which is that producer, received live
+through mosquitto by a subscriber attached before the panel started (two
+templates, three runs): every structural message followed the one before it
+within 12 ms, most within 1 ms, and a whole tree of 285 structural messages took
+70 to 90 ms. A broker's retained replay is one burst of the same kind. Half a
+second is forty times the largest gap and five times the whole announcement,
+and it is what every connect now costs, plus up to two polls (see `_TreeQuiet`).
+A producer slower than that between two of its own announcements is one the
+gate cannot tell from a panel whose tree changed, which is what a later
+`$description` already is.
+"""
 
 # Re-reading the schema after a suspected generation change. Bounded because the
 # caller is a fire-and-forget task on a live connection, and generous enough to
@@ -84,6 +107,49 @@ before the panel is ready.
 Twelve attempts backing off to 30s is a little over four minutes. Each one is a
 single GET, and the panel is the only thing that can end the wait.
 """
+
+
+class _TreeQuiet:
+    """Whether a tree has gone `_TREE_QUIET_S` without a structural event, judged across the settle's polls.
+
+    Fed one `observe` per poll with the adapter's `structural_generation()` and
+    the time. The window starts at the first poll that sees a generation, and a
+    poll that sees another one starts it again.
+
+    **Quiet is confirmed by a second poll.** The bridge reads one MQTT packet per
+    reader callback, so after the event loop stalls -- a busy Home Assistant
+    start -- the socket holds a backlog that drains one packet per loop turn,
+    and the first poll after the stall finds the window elapsed with the backlog
+    barely read. That poll only marks the window elapsed; the gate opens at the
+    next one, a whole poll interval of loop turns later, if the generation still
+    has not moved. A structural message in the backlog moves it and restarts the
+    window.
+    """
+
+    __slots__ = ("_elapsed", "_generation", "_since")
+
+    def __init__(self) -> None:
+        self._generation: int | None = None
+        self._since = 0.0
+        self._elapsed = False
+
+    def observe(self, generation: int, now: float) -> bool:
+        """Record one poll; whether the tree is quiet as of this one."""
+        if generation != self._generation:
+            self._generation = generation
+            self._since = now
+            self._elapsed = False
+            return False
+        if now - self._since < _TREE_QUIET_S:
+            return False
+        confirmed = self._elapsed
+        self._elapsed = True
+        return confirmed
+
+    def restart(self) -> None:
+        """Forget what was observed: a poll that could not read the generation proves no quiet."""
+        self._generation = None
+        self._elapsed = False
 
 
 @dataclass(slots=True)
@@ -215,9 +281,10 @@ class SpanMqttClient:
         self._live = False
         self._ready_event: asyncio.Event | None = None
         # The readiness gate's latch. A tree is dispatchable once it is complete
-        # *and* its labels have settled, and the second half is a wait rather than
-        # a predicate: `_settle` polls the adapter until nothing is missing or the
-        # wait runs out, then records the adapter it settled here. Keyed on the
+        # *and* it has settled -- its labels arrived and its structure quiet --
+        # and the second half is a wait rather than a predicate: `_settle` polls
+        # the adapter until the tree has settled or the wait runs out, then
+        # records the adapter it settled here. Keyed on the
         # adapter instance, so every new tree -- connect, a bridge rebuild, a
         # generation swap -- starts unsettled without anything having to reset it.
         self._settled_adapter: SchemaAdapter | None = None
@@ -353,6 +420,7 @@ class SpanMqttClient:
 
         Raises:
             SpanPanelSchemaVersionError: The version reads as no schema major.
+            SpanPanelFlatSchemaUnsupportedError: The version is absent: flat firmware.
             SpanPanelAdapterMissingError: Nothing registers the key it selects.
             SpanPanelAdapterIncompatibleError: Something does, and cannot be driven.
         """
@@ -400,6 +468,8 @@ class SpanMqttClient:
         Raises:
             SpanPanelSchemaVersionError: The panel reports a data-model-version
                 whose schema major cannot be determined.
+            SpanPanelFlatSchemaUnsupportedError: No adapter_factory was supplied
+                and the panel runs flat-schema firmware.
             SpanPanelAdapterMissingError: No adapter_factory was supplied and no
                 installed package registers the key this panel needs.
             ValueError: The parser names a topic that is not a valid MQTT
@@ -502,9 +572,9 @@ class SpanMqttClient:
     def masked_tree(self) -> MaskedTree | None:
         """The panel's device tree with serials, device ids and site details masked.
 
-        Computed from the adapter's current view at call time. None on a flat
-        panel, whose adapter does not export a tree, and before the root device
-        has described itself.
+        Computed from the adapter's current view at call time. None from an
+        adapter that does not export a tree, and before the root device has
+        described itself.
         """
         adapter = self._adapter
         if isinstance(adapter, TreeExportingAdapter):
@@ -516,7 +586,7 @@ class SpanMqttClient:
 
         Flow:
         1. Create AsyncMqttBridge with broker credentials
-        2. Fetch Homie schema to determine panel size
+        2. Fetch the Homie schema, whose data model version selects the parser
         3. Build the adapter, which hands the bridge its topics
         4. Connect to MQTT broker, whose CONNACK the bridge subscribes on
         5. Wait for $state==ready and $description parsed
@@ -533,6 +603,14 @@ class SpanMqttClient:
             SpanPanelConnectionError: Cannot connect, device not ready, or
                 close() was called while connecting
             SpanPanelTimeoutError: Connection or ready timed out
+            SpanPanelSchemaVersionError: The panel reports a data-model-version
+                whose schema major cannot be determined, or its REST and MQTT
+                versions disagree.
+            SpanPanelFlatSchemaUnsupportedError: The panel runs flat-schema
+                firmware, which no release from 3.11.0 on parses.
+            SpanPanelAdapterMissingError: No installed package registers the
+                key this panel needs.
+            SpanPanelAdapterIncompatibleError: One does, and cannot be driven.
         """
         self._loop = asyncio.get_running_loop()
         self._ready_event = asyncio.Event()
@@ -653,12 +731,13 @@ class SpanMqttClient:
             await self.close()
             raise SpanPanelConnectionError(f"Timed out waiting for Homie device ready ({self._serial_number})")
 
-        _LOGGER.debug("MQTT: Homie device ready, waiting for its labels...")
+        _LOGGER.debug("MQTT: Homie device ready, waiting for its tree to settle...")
 
         # The tree's labels arrive as retained values that may land after it is
-        # complete. The ready edge in `_on_message` started the one wait every
-        # tree goes through, so connect returns only once the first snapshot a
-        # caller can take carries them.
+        # complete, and a panel still announcing its tree is complete long before
+        # it is finished. The ready edge in `_on_message` started the one wait
+        # every tree goes through, so connect returns only once the first snapshot
+        # a caller can take is of the settled tree.
         # `wait` rather than awaiting the task: `close()` cancels it, and that must
         # end this wait rather than surface here as a cancellation of connect().
         # The close is then reported as one, below.
@@ -701,10 +780,12 @@ class SpanMqttClient:
         subscribe to and so must exist before the first SUBSCRIBE. That makes the MQTT
         value a free second opinion, and until now nothing looked at it.
 
-        Nothing looking at it is how a v1.0 panel gets parsed by the flat adapter in
-        silence: a producer that publishes the MQTT property but omits the REST one
-        dispatches to ``schema_0``, every value in the tree is read against the wrong
-        vocabulary, and the connection reports success. Wrong numbers, no error.
+        Nothing looking at it was how, while a flat adapter shipped, a v1.0 panel got
+        parsed by it in silence: a producer that published the MQTT property but
+        omitted the REST one dispatched to ``schema_0``, every value in the tree was
+        read against the wrong vocabulary, and the connection reported success. Such
+        a producer is now refused as flat before the broker is opened; two values
+        that select different generations still reach this check.
 
         Raising rather than warning follows the rule dispatch already applies to an
         unparseable version: an unknown schema generation means every value in the
@@ -736,7 +817,7 @@ class SpanMqttClient:
                 f"generation: REST dataModelVersion={reported!r} selects "
                 f"{reported_key!r}, MQTT info/data-model-version={observed!r} selects "
                 f"{observed_key!r}. The migration guide requires the two to mirror each "
-                f"other; parsing the tree with either parser would misread values the "
+                f"other; parsing the tree as either generation would misread values the "
                 f"other owns."
             )
 
@@ -929,7 +1010,9 @@ class SpanMqttClient:
         if not self._adapter.is_ready():
             raise SpanPanelStaleDataError("Homie device not ready")
         if not self._snapshot_ready(self._adapter):
-            raise SpanPanelStaleDataError("Homie device not ready: its labels are still arriving")
+            raise SpanPanelStaleDataError(
+                "Homie device not ready: its tree has not settled (labels still arriving, or its structure still changing)"
+            )
         return self._adapter.build_snapshot()
 
     # -- CircuitControlProtocol --------------------------------------------
@@ -1036,10 +1119,10 @@ class SpanMqttClient:
         Args:
             value: DPS enum value (GRID, BATTERY, NONE, GENERATOR, PV)
 
-        The adapter names both the topic and the payload, because the two
-        schemas do not accept the same values. Flat takes this vocabulary
-        directly; v1.0 routes the command to `shed/asserted-islanding-state`,
-        whose enum is `NONE`/`ON_GRID`/`OFF_GRID`. Publishing `value` unchanged
+        The adapter names both the topic and the payload, because a schema need
+        not accept this vocabulary as it stands: v1.0 routes the command to
+        `shed/asserted-islanding-state`, whose enum is `NONE`/`ON_GRID`/`OFF_GRID`.
+        Publishing `value` unchanged
         would put a string outside that enum on the wire.
 
         Refused, with nothing published, when the panel does not declare the
@@ -1850,13 +1933,23 @@ class SpanMqttClient:
             return
 
         # Before anything is mutated, because this is where the upgrade can turn
-        # out to be one this install cannot follow: a flat panel that becomes
-        # v1.0 needs a package a flat-only install has no reason to have. The
-        # caller is a fire-and-forget task, so an escaping error would surface as
-        # a bare traceback; naming the missing package and keeping the parser we
-        # have is the same non-fatal stance the fetch retry takes above.
+        # out to be one this install cannot follow: a new generation may need a
+        # package this install lacks, and a panel that returns on flat firmware
+        # has no parser in any release from 3.11.0 on. The caller is a
+        # fire-and-forget task, so an escaping error would surface as a bare
+        # traceback; naming the problem and keeping the parser we have is the
+        # same non-fatal stance the fetch retry takes above.
         try:
             await self._preload_adapter(schema)
+        except SpanPanelFlatSchemaUnsupportedError as exc:
+            _LOGGER.error(
+                "Panel came back from schema generation %s on flat firmware: %s Keeping the %s "
+                "parser, which will report missing data rather than wrong data.",
+                old_key,
+                exc,
+                old_key,
+            )
+            return
         except (SpanPanelAdapterMissingError, SpanPanelAdapterIncompatibleError) as exc:
             _LOGGER.error(
                 "Panel upgraded from schema generation %s to %s, but this install cannot "
@@ -1913,7 +2006,7 @@ class SpanMqttClient:
         new subscription's retained messages repopulate from a clean slate.
         The fresh adapter hands its topics to the bridge, which subscribes the
         rebuilt client's session on its CONNACK. It is unsettled by
-        construction, so nothing is dispatched from it until its labels have
+        construction, so nothing is dispatched from it until its tree has
         passed the readiness gate.
 
         Schema-derived state (`_schema`, `_schema_hash`,
@@ -1947,26 +2040,40 @@ class SpanMqttClient:
     # tree it comes from. A tree is complete once every device has described
     # itself; its labels -- circuit names, DER models, the feed links that key an
     # inverter and type its circuit -- are separate retained values that a broker
-    # may replay after the last description. `connect()` used to wait those out
-    # on its own, so the first snapshot after a bridge rebuild was dispatched from
-    # a tree that had its shape and not its labels: an inverter keyed by its
+    # may replay after the last description. `connect()` used to wait those
+    # out on its own, so the first snapshot after a bridge rebuild was dispatched
+    # from a tree that had its shape and not its labels: an inverter keyed by its
     # device id, and its feeding circuit read as a load, for one dispatch.
     #
+    # Complete is also not finished. A producer announcing its tree on a live
+    # connection is complete after its first description, which declares nothing,
+    # and at every step on the way to its last. So the gate also waits for the
+    # tree to stop changing: no structural event (`structural_generation`) for
+    # `_TREE_QUIET_S`, and still ready at the end of it.
+    #
     # The adapter answers what is still missing (`circuit_nodes_missing_names`,
-    # which also bounds the feed wait with its own grace). The waiting itself
-    # lives here, once, and runs for every tree from its ready edge.
+    # which also bounds the feed, model and serial waits with its own grace) and how
+    # often the tree has changed. The waiting itself lives here, once, and runs
+    # for every tree from its ready edge.
 
     def _snapshot_ready(self, adapter: SchemaAdapter) -> bool:
-        """Whether `adapter`'s tree may be handed out: complete, and its labels settled."""
+        """Whether `adapter`'s tree may be handed out: complete, and settled."""
         return adapter.is_ready() and self._settled_adapter is adapter
 
     def _start_settling(self, adapter: SchemaAdapter) -> None:
-        """Start the label wait for `adapter`'s tree, unless it is settled or already settling.
+        """Start the settle wait for `adapter`'s tree, unless it is settled or already settling.
 
         Called on every ready edge. A tree can drop out of readiness and return
         within one adapter's life -- a device commissioned mid-session is
         undescribed for a moment -- and that is not a new tree, so it neither
-        restarts a wait in progress nor reopens a settled one.
+        restarts a wait in progress nor reopens a settled one. A structural
+        event during the wait restarts its quiet window instead (`_TreeQuiet`).
+
+        The exception is a wait that ran out while the tree was not ready. It
+        settles nothing (see `_settle`), so the tree's next ready edge starts a
+        fresh wait here, with its own window, label wait and deadline. Only a
+        ready edge starts one, and only one runs at a time, so a tree that keeps
+        dropping out of readiness costs at most one bounded wait per edge.
         """
         if self._loop is None or self._settled_adapter is adapter or self._settling_adapter is adapter:
             return
@@ -1977,20 +2084,27 @@ class SpanMqttClient:
         task.add_done_callback(self._background_tasks.discard)
 
     async def _settle(self, adapter: SchemaAdapter) -> None:
-        """Wait out `adapter`'s labels, open the gate for it, and dispatch what it now holds.
+        """Wait for `adapter`'s tree to settle, open the gate for it, and dispatch what it now holds.
 
         A tree replaced while this waited -- a second rebuild, a generation swap --
         is left unsettled: its successor has a wait of its own.
 
         The dispatch is not optional. The replay is a burst, and a panel can be
         quiet once it ends; without it a streaming consumer would see nothing from
-        the rebuilt tree until some value happened to change.
+        the rebuilt tree until some value happened to change. It goes out at
+        once, past the debounce: the tree has by then held still for the quiet
+        window, or the wait has run out and the tree is served as it is.
 
-        The gate always opens. A wait that times out serves the tree as it is, and
-        an adapter that raises is waited out to the same deadline (see
-        `_wait_for_circuit_names`). The guard here is the last resort behind that:
-        nothing awaits a rebuild's settle, so an exception escaping the wait itself
-        would close the gate for the tree's whole life without a word.
+        A wait that runs out while the tree is ready opens the gate on the tree as
+        it is, and an adapter that raises is waited out to the same deadline (see
+        `_wait_until_settled`). A wait that runs out while the tree is **not**
+        ready opens nothing and settles nothing: nothing could be served then
+        anyway, and settling would let the tree's next ready instant through with
+        no window and no label wait, however partial it is. Its next ready edge
+        starts a fresh bounded wait instead (`_start_settling`). The guard here
+        is the last resort behind all that: nothing awaits a rebuild's settle, so
+        an exception escaping the wait itself would close the gate for the tree's
+        whole life without a word, and the tree is served as it is.
         Cancellation is not a failure and still propagates; `close()` relies on it.
 
         Only the client's first wait, which is connect's, reports a timeout as a
@@ -2000,64 +2114,98 @@ class SpanMqttClient:
         first = not self._has_settled
         self._has_settled = True
         try:
-            await self._wait_for_circuit_names(
+            ready = await self._wait_until_settled(
                 adapter,
-                timeout=_CIRCUIT_NAMES_TIMEOUT_S,
+                timeout=_SETTLE_TIMEOUT_S,
                 timeout_level=logging.WARNING if first else logging.DEBUG,
             )
         except Exception:  # pylint: disable=broad-exception-caught
-            _LOGGER.error("Could not tell whether the panel's labels have arrived; serving its tree as it is", exc_info=True)
-        if self._adapter is not adapter:
+            _LOGGER.error("Could not tell whether the panel's tree has settled; serving it as it is", exc_info=True)
+            ready = True
+        if self._settling_adapter is adapter:
+            self._settling_adapter = None
+        if self._adapter is not adapter or not ready:
             return
         self._settled_adapter = adapter
         if self._streaming:
             self._create_dispatch_task()
 
-    async def _wait_for_circuit_names(self, adapter: SchemaAdapter, timeout: float, timeout_level: int) -> None:
-        """Wait until `adapter` reports nothing missing, or the timeout elapses.
+    async def _wait_until_settled(self, adapter: SchemaAdapter, timeout: float, timeout_level: int) -> bool:
+        """Wait until `adapter`'s tree is quiet, still ready and missing nothing, or the timeout elapses.
 
-        Polls `circuit_nodes_missing_names` at short intervals rather than
-        reacting to messages, because the adapter's feed grace is measured on
-        its own clock and must be able to expire while the panel is silent.
-        A timeout is not fatal: entities fall back to placeholder names, and
-        what is still missing is logged at `timeout_level`.
+        Answers whether the gate may open: False only when the wait ran out on a
+        poll whose `is_ready()` said the tree is not ready. A poll that raised
+        cannot say, and the tree is then served as it is, as before.
 
-        A poll that raises counts as one that found labels missing, and the
-        wait goes on to its deadline. A transient fault then costs nothing, and
-        cannot open the gate early on whatever names happen to have arrived --
-        which, on a first install, a consumer turns into permanent entity ids.
-        The fault is reported at ERROR once per wait, with its exception.
+        Polls at short intervals rather than reacting to messages, because both
+        the quiet window and the adapter's grace must be able to run out while
+        the panel is silent. Each poll asks the adapter three things: its
+        `structural_generation()` (fed to `_TreeQuiet`), `is_ready()`, and
+        `circuit_nodes_missing_names()`. The timeout runs from the ready edge and
+        is not restarted by a structural event, so a tree that never stops
+        changing is served at the same deadline as one whose label never
+        arrives. A timeout is not fatal: entities fall back to placeholder
+        names, and what was still outstanding is logged at `timeout_level`.
+
+        A poll that raises counts as one that found the tree unsettled, and
+        restarts the quiet window; the wait goes on to its deadline. A transient
+        fault then costs nothing, and cannot open the gate early on whatever
+        names happen to have arrived -- which, on a first install, a consumer
+        turns into permanent entity ids. The fault is reported at ERROR once per
+        wait, with its exception.
         """
         deadline = time.monotonic() + timeout
+        quiet = _TreeQuiet()
         fault_reported = False
         while True:
+            now = time.monotonic()
             missing: list[str] | None
+            ready: bool | None
             try:
+                still = quiet.observe(adapter.structural_generation(), now)
+                ready = adapter.is_ready()
                 missing = adapter.circuit_nodes_missing_names()
             except Exception:  # pylint: disable=broad-exception-caught
+                quiet.restart()
+                still = False
+                ready = None
                 missing = None
                 if not fault_reported:
                     _LOGGER.error(
-                        "Could not ask the parser which of the panel's labels are missing; waiting them out",
+                        "Could not ask the parser whether the panel's tree has settled; waiting it out",
                         exc_info=True,
                     )
                     fault_reported = True
-            if missing is not None and not missing:
-                _LOGGER.debug("All circuit names received")
-                return
-            if time.monotonic() >= deadline:
+            if still and ready and missing is not None and not missing:
+                _LOGGER.debug("The panel's tree is complete, labelled and quiet")
+                return True
+            if now >= deadline:
                 break
-            await asyncio.sleep(_CIRCUIT_NAMES_POLL_INTERVAL_S)
+            await asyncio.sleep(_SETTLE_POLL_INTERVAL_S)
 
+        if ready is False:
+            _LOGGER.log(
+                timeout_level,
+                "Timed out waiting for the panel's device tree to settle: it is not ready, so nothing is "
+                "served until its next ready edge, which starts a fresh wait",
+            )
+            return False
         if missing is None:
             _LOGGER.log(timeout_level, "Timed out waiting for circuit names (the parser could not say which are missing)")
-        else:
+        elif missing:
             _LOGGER.log(
                 timeout_level,
                 "Timed out waiting for circuit names (%d still missing): %s",
                 len(missing),
                 missing[:5],
             )
+        else:
+            _LOGGER.log(
+                timeout_level,
+                "Timed out waiting for the panel's device tree to settle (it had not held still for the "
+                "quiet window); serving it as it is",
+            )
+        return True
 
     def _create_dispatch_task(self) -> None:
         """Create a background task to build and dispatch a snapshot."""
@@ -2098,8 +2246,8 @@ class SpanMqttClient:
         """Build snapshot and send to all registered callbacks.
 
         Guarded by the same liveness predicate as get_snapshot() — if the
-        bridge has disconnected, or the tree is not ready or its labels have
-        not settled, no dispatch occurs. This prevents a pending debounce timer
+        bridge has disconnected, or the tree is not ready or has not settled,
+        no dispatch occurs. This prevents a pending debounce timer
         that was scheduled just before a disconnect or a rebuild from delivering
         a stale or half-replayed snapshot to subscribers after the fact.
         """
@@ -2107,7 +2255,7 @@ class SpanMqttClient:
         adapter = self._adapter
         if bridge is None or not bridge.is_connected() or adapter is None or not self._snapshot_ready(adapter):
             _LOGGER.debug(
-                "Skipping stale snapshot dispatch (bridge_connected=%s, homie_ready=%s, labels_settled=%s)",
+                "Skipping stale snapshot dispatch (bridge_connected=%s, homie_ready=%s, tree_settled=%s)",
                 bridge is not None and bridge.is_connected(),
                 adapter is not None and adapter.is_ready(),
                 adapter is not None and self._settled_adapter is adapter,

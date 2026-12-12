@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import random
 
 import pytest
@@ -650,6 +651,59 @@ def test_a_battery_missing_its_declared_serial_is_reported() -> None:
 
     assert waiting.circuit_nodes_missing_names() == []
     assert waiting.build_snapshot().legacy_battery_key == _TREE["bess"]["info/serial-number"]
+
+
+def test_a_charger_missing_its_declared_serial_is_reported() -> None:
+    """The serial is the charger's `evse` key.
+
+    A first snapshot built before it arrives keys the charger by its device id;
+    the serial's arrival would then move the key, and a consumer that registered
+    a device from the first snapshot would stand a second one up beside it.
+    """
+    waiting = SchemaOneAdapter(PANEL, _schema())
+    tree = {device_id: dict(topics) for device_id, topics in _TREE.items()}
+    del tree["evse"]["info/serial-number"]
+    _feed(waiting, tree=tree)
+
+    assert waiting.circuit_nodes_missing_names() == ["evse"]
+
+    waiting.handle_message("ebus/5/evse/info/serial-number", _TREE["evse"]["info/serial-number"])
+
+    assert waiting.circuit_nodes_missing_names() == []
+    assert _TREE["evse"]["info/serial-number"] in waiting.build_snapshot().evse
+
+
+def test_a_charger_serial_that_never_arrives_is_waited_on_for_the_grace_only(caplog: pytest.LogCaptureFixture) -> None:
+    """Declared and never valued, it holds the settle for `FEED_GRACE_S`, then is reported once at INFO."""
+    now = [100.0]
+    waiting = SchemaOneAdapter(PANEL, _schema(), clock=lambda: now[0])
+    tree = {device_id: dict(topics) for device_id, topics in _TREE.items()}
+    del tree["evse"]["info/serial-number"]
+    _feed(waiting, tree=tree)
+
+    assert waiting.circuit_nodes_missing_names() == ["evse"]
+
+    now[0] += FEED_GRACE_S
+    with caplog.at_level(logging.INFO, logger="span_panel_api_schema_1.adapter"):
+        assert waiting.circuit_nodes_missing_names() == []
+        assert waiting.circuit_nodes_missing_names() == []
+
+    reported = [record.getMessage() for record in caplog.records if record.levelno == logging.INFO]
+    assert len(reported) == 1 and "evse" in reported[0] and "info/serial-number" in reported[0], reported
+    assert "evse" in waiting.build_snapshot().evse, "keyed by its device id once the serial is taken as absent"
+
+
+def test_a_charger_declaring_no_serial_is_not_waited_on() -> None:
+    """Only a declared serial is waited for: one the charger never declares has nothing coming."""
+    waiting = SchemaOneAdapter(PANEL, _schema())
+    tree = {device_id: dict(topics) for device_id, topics in _TREE.items()}
+    del tree["evse"]["info/serial-number"]
+    descriptions = json.loads(tree["evse"]["$description"])
+    del descriptions["nodes"]["info"]["properties"]["serial-number"]
+    tree["evse"]["$description"] = json.dumps(descriptions)
+    _feed(waiting, tree=tree)
+
+    assert waiting.circuit_nodes_missing_names() == []
 
 
 def test_a_circuit_missing_its_declared_feed_is_reported() -> None:

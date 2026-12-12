@@ -40,7 +40,7 @@ from span_panel_api.exceptions import (
 from span_panel_api.mqtt import MqttClientConfig
 from span_panel_api.mqtt.client import SpanMqttClient
 
-from conftest import flat_schema
+from conftest import parent_child_schema
 
 HOST = "192.168.1.1"
 SERIAL = "sp3-242424-001"
@@ -137,7 +137,7 @@ class TestSchemaFetchPortSelection:
         client = _client(panel_http_port=8080, panel_https_port=8443, ssl_context=context)
         # A real schema, because this test needs connect() to get all the way
         # to bridge construction rather than stopping at the fetch.
-        fetch = AsyncMock(return_value=flat_schema(32))
+        fetch = AsyncMock(return_value=parent_child_schema())
         bridge_cls = MagicMock()
         with (
             patch("span_panel_api.mqtt.client.get_homie_schema", fetch),
@@ -169,7 +169,7 @@ class TestFactoryPortRouting:
         config = MqttClientConfig(broker_host="broker.local", username="u", password="p")
         with (
             patch("span_panel_api.factory.SpanMqttClient") as mock_cls,
-            patch("span_panel_api.factory.get_homie_schema", return_value=_Schema(None)),
+            patch("span_panel_api.factory.get_homie_schema", return_value=_Schema("1.0")),
         ):
             mock_cls.return_value.connect = AsyncMock()
             await create_span_client(
@@ -194,7 +194,7 @@ class TestFactoryPortRouting:
         config = MqttClientConfig(broker_host="broker.local", username="u", password="p")
         with (
             patch("span_panel_api.factory.SpanMqttClient") as mock_cls,
-            patch("span_panel_api.factory.get_homie_schema", return_value=_Schema(None)),
+            patch("span_panel_api.factory.get_homie_schema", return_value=_Schema("1.0")),
         ):
             mock_cls.return_value.connect = AsyncMock()
             await create_span_client(HOST, mqtt_config=config, serial_number=SERIAL, port=8080)

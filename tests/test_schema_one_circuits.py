@@ -22,11 +22,8 @@ import pytest
 
 from ebus_sdk.homie import DiscoveredDevice
 
-from conftest import flat_schema
 from reference_payloads.schema_one import device_from_topics, parent_child_tree
 from reference_payloads.synthetic_trees import SyntheticDevice, discovered, hosted_circuit, space_less_meter, without_values
-from span_panel_api_schema_0 import SchemaZeroAdapter
-from span_panel_api_schema_0.const import TYPE_CIRCUIT
 from span_panel_api_schema_1.circuits import build_circuit
 
 _TREE = parent_child_tree()
@@ -160,16 +157,6 @@ def test_no_breaker_node() -> None:
 
     assert circuit.breaker_rating_a is None
     assert circuit.breaker_rating_declared is False
-
-
-def test_schema_zero_does_not_say() -> None:
-    serial = "sim-40t-001"
-    circuit_id = "ac3dccda46a94b98878a227df6fed588"
-    adapter = SchemaZeroAdapter(serial_number=serial, schema=flat_schema(40))
-    adapter.handle_message(f"ebus/5/{serial}/$description", json.dumps({"nodes": {circuit_id: {"type": TYPE_CIRCUIT}}}))
-    adapter.handle_message(f"ebus/5/{serial}/$state", "ready")
-
-    assert adapter.build_snapshot().circuits[circuit_id].breaker_rating_declared is None
 
 
 # ---------------------------------------------------------------------------

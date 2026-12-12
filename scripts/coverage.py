@@ -55,9 +55,7 @@ def run_coverage(full_report: bool = False, check_only: bool = False, threshold:
         ]
 
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, cwd=Path(__file__).parent.parent
-        )  # nosec B603 # Safe use with hardcoded command list
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=Path(__file__).parent.parent)  # nosec B603 # Safe use with hardcoded command list
 
         if check_only:
             # Extract just the coverage percentage

@@ -1,4 +1,4 @@
-"""Targeted tests for uncovered auth and homie code paths."""
+"""Targeted tests for uncovered auth code paths."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from span_panel_api_schema_0.accumulator import HomiePropertyAccumulator
-from span_panel_api_schema_0.consumer import HomieDeviceConsumer, _parse_int
 from span_panel_api.auth import _int, download_ca_cert, get_homie_schema
 from span_panel_api.exceptions import (
     SpanPanelAPIError,
@@ -119,38 +117,6 @@ class TestGetHomieSchemaErrors:
             with pytest.raises(SpanPanelAPIError) as caught:
                 await get_homie_schema("192.168.1.1")
         assert not isinstance(caught.value, SpanPanelServerError)
-
-
-# ---------------------------------------------------------------------------
-# homie._parse_int failure path (lines 51-52)
-# ---------------------------------------------------------------------------
-
-
-class TestParseInt:
-    def test_valid(self) -> None:
-        assert _parse_int("42") == 42
-
-    def test_invalid_returns_default(self) -> None:
-        assert _parse_int("not_a_number") == 0
-
-    def test_invalid_with_custom_default(self) -> None:
-        assert _parse_int("bad", default=-1) == -1
-
-
-# ---------------------------------------------------------------------------
-# homie — callback unregister (lines 104-105)
-# ---------------------------------------------------------------------------
-
-
-class TestHomieCallbackUnregister:
-    def test_unregister_removes_callback(self) -> None:
-        acc = HomiePropertyAccumulator("test-serial")
-        consumer = HomieDeviceConsumer(acc, panel_size=32)
-        cb = AsyncMock()
-        unregister = consumer.register_property_callback(cb)
-        unregister()
-        # Second unregister should not raise (debug log path)
-        unregister()
 
 
 # ---------------------------------------------------------------------------

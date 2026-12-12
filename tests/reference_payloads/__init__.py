@@ -10,9 +10,10 @@ readers are.
 
 Two modules rather than one, split the way the distributions are:
 
-- `bootstrap` — `homie_schema.json`, the document `span_panel_api.auth` fetches
-  and dispatch reads `data_model_version` out of. No adapter is involved, so
-  this module imports nothing an adapter-less environment lacks.
+- `bootstrap` — `homie_schema.json`, a flat panel's copy of the document
+  `span_panel_api.auth` fetches and dispatch reads `data_model_version` out of.
+  No adapter is involved, so this module imports nothing an adapter-less
+  environment lacks.
 - `schema_one` — `parent_child_tree.json`, a retained-topic capture, which is
   only interpretable by the parser that speaks its vocabulary. Importing it
   reaches the eBus SDK, which is `span-panel-api-schema-1`'s dependency alone.

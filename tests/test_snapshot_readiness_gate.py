@@ -18,6 +18,10 @@ feed grace and the client's name deadline, the poll interval is zero so the labe
 wait yields instead of sleeping, and every wait is for an observable condition:
 the label wait having looked at the tree, the gate having opened, or the
 dispatches it scheduled having finished.
+
+The structural quiet window is set to zero here, as the poll interval is: these
+tests are about labels, and a tree replayed at one instant of a frozen clock would
+otherwise never be quiet. `test_settle_quiet_window.py` holds the window itself.
 """
 
 from __future__ import annotations
@@ -91,7 +95,8 @@ def _schema() -> V2HomieSchema:
 def _clock_fixture(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     clock = _Clock()
     monkeypatch.setattr(client_module, "time", SimpleNamespace(monotonic=clock))
-    monkeypatch.setattr(client_module, "_CIRCUIT_NAMES_POLL_INTERVAL_S", 0)
+    monkeypatch.setattr(client_module, "_SETTLE_POLL_INTERVAL_S", 0)
+    monkeypatch.setattr(client_module, "_TREE_QUIET_S", 0)
     return clock
 
 
@@ -389,7 +394,7 @@ async def test_the_name_timeout_opens_the_gate_after_a_rebuild_and_says_so_only_
         await _after_one_look(client, probe)
         assert dispatched == [], "the missing names were not waited on"
 
-        clock.advance(client_module._CIRCUIT_NAMES_TIMEOUT_S)
+        clock.advance(client_module._SETTLE_TIMEOUT_S)
         await _gate_opened(client)
 
     assert dispatched, "the name timeout expired and the gate stayed closed"
@@ -411,7 +416,7 @@ async def test_the_name_timeout_on_connect_still_warns(
         await _until(lambda: client._bridge is not None and client._bridge.is_connected())
         _replay_labels(client, _TREE, hold=(NAME,))
         await _until(lambda: probe.polls > 0)
-        clock.advance(client_module._CIRCUIT_NAMES_TIMEOUT_S)
+        clock.advance(client_module._SETTLE_TIMEOUT_S)
         await asyncio.wait_for(connect, timeout=_CONDITION_BOUND_S)
 
     assert _timeouts(caplog) == [logging.WARNING]
@@ -506,7 +511,7 @@ async def test_a_poll_that_always_raises_opens_the_gate_at_the_deadline_with_one
         await _after_one_look(client, probe)
         assert dispatched == [], "the gate opened on the fault rather than at the deadline"
 
-        clock.advance(client_module._CIRCUIT_NAMES_TIMEOUT_S)
+        clock.advance(client_module._SETTLE_TIMEOUT_S)
         await _gate_opened(client)
 
     assert dispatched, "the deadline passed and the gate stayed closed"
@@ -529,7 +534,7 @@ async def test_a_label_wait_that_fails_outright_still_opens_the_gate_and_reports
     """
     client = _client(clock)
     dispatched = await _connected_and_streaming(client)
-    monkeypatch.setattr(client, "_wait_for_circuit_names", AsyncMock(side_effect=RuntimeError("wait failed")))
+    monkeypatch.setattr(client, "_wait_until_settled", AsyncMock(side_effect=RuntimeError("wait failed")))
 
     client._on_pre_rebuild()
     with caplog.at_level(logging.DEBUG, logger="span_panel_api.mqtt.client"):

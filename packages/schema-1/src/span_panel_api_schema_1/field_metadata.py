@@ -643,11 +643,11 @@ def build_discovery(devices: list[DiscoveredDevice]) -> dict[str, DiscoveredMeta
     rows are built to be forwarded in consumer diagnostics, which leave the
     machine they were generated on.
 
-    Emitted by this adapter alone. schema_0 builds its metadata from the REST
-    ``types`` document, which the migration guide describes as the superset
-    across all hardware rather than what one panel has — so "declared and
-    unaddressed" there would describe the schema document and could not answer
-    the question this exists to ask.
+    Emitted by this adapter alone. The flat adapter, retired in 3.11.0, built its
+    metadata from the REST ``types`` document, which the migration guide
+    describes as the superset across all hardware rather than what one panel has
+    -- so "declared and unaddressed" there would have described the schema
+    document and could not answer the question this exists to ask.
     """
     addressed = addressed_rows(devices)
 

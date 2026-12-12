@@ -250,10 +250,9 @@ def _warn_plaintext_transport(
     controls for that are the panel's own registration gate and the pin the
     consumer's flow acquires before a credential moves, not a log line. A
     forged schema also reaches past the parser choice, where neither control
-    above follows it: the schema-0 adapter takes the panel size and its field
-    metadata from the schema's `types`. Home Assistant refuses flat firmware,
-    so the exposure is another consumer of that adapter that reads the schema
-    without the entry's own transport. And a consumer *can* probe a
+    above follows it to the parser choice itself: a forged `dataModelVersion`
+    can steer a parent/child panel into the flat-firmware refusal, a denial of
+    service rather than a misreading. And a consumer *can* probe a
     configured, pinned panel's status, or read its schema, without its
     context; the exemption means no warning will point that out, so a
     consumer owes every status probe and every schema read of a configured

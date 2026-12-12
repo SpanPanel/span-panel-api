@@ -25,11 +25,7 @@ import pytest
 
 from ebus_sdk.homie import DiscoveredDevice
 
-from conftest import flat_schema
 from reference_payloads.schema_one import device_from_topics, parent_child_tree
-from span_panel_api.models import SpanCircuitSnapshot, SpanPanelSnapshot
-from span_panel_api_schema_0 import SchemaZeroAdapter
-from span_panel_api_schema_0.const import TYPE_CIRCUIT, TYPE_CORE, TYPE_POWER_FLOWS
 from span_panel_api_schema_1.circuits import build_circuit
 from span_panel_api_schema_1.panel import PanelFields, find_lugs
 
@@ -153,108 +149,6 @@ class TestPanelReadings:
 
         assert find_lugs(described, upstream=True) is None
         assert find_lugs(described, upstream=False) is None
-
-
-class TestFlatSchemaReadings:
-    """The same discrimination in the flat adapter.
-
-    Flat has no per-device tree — one `$description` names every node — so a
-    replay reaches the same state by a shorter route: node types known, values
-    not yet delivered. The `SpanPanel/span#259` report is from a flat-schema
-    panel, so this is the adapter the defect was actually observed on.
-    """
-
-    SERIAL = "sim-40t-001"
-    CIRCUIT = "ac3dccda46a94b98878a227df6fed588"
-
-    def _adapter(self, **values: str) -> SchemaZeroAdapter:
-        adapter = SchemaZeroAdapter(serial_number=self.SERIAL, schema=flat_schema(40))
-        adapter.handle_message(
-            f"ebus/5/{self.SERIAL}/$description",
-            json.dumps({"nodes": {self.CIRCUIT: {"type": TYPE_CIRCUIT}}}),
-        )
-        adapter.handle_message(f"ebus/5/{self.SERIAL}/$state", "ready")
-        for prop, value in values.items():
-            adapter.handle_message(f"ebus/5/{self.SERIAL}/{self.CIRCUIT}/{prop}", value)
-        return adapter
-
-    def _circuit(self, **values: str) -> SpanCircuitSnapshot:
-        return self._adapter(**values).build_snapshot().circuits[self.CIRCUIT]
-
-    def test_readings_are_none_before_the_circuit_reports(self) -> None:
-        circuit = self._circuit()
-
-        assert circuit.consumed_energy_wh is None
-        assert circuit.produced_energy_wh is None
-        assert circuit.instant_power_w is None
-
-    def test_a_reported_zero_stays_zero(self) -> None:
-        circuit = self._circuit(**{"exported-energy": "0", "imported-energy": "0", "active-power": "0"})
-
-        assert circuit.consumed_energy_wh == 0.0
-        assert circuit.produced_energy_wh == 0.0
-        assert circuit.instant_power_w == 0.0
-
-    def test_panel_energy_is_none_while_the_lugs_are_unresolved(self) -> None:
-        """Flat resolves lugs by node type or a `direction` property, exactly as
-        the tree schema does, and fabricated the same panel-level zeros."""
-        snapshot = self._adapter().build_snapshot()
-
-        assert snapshot.main_meter_energy_consumed_wh is None
-        assert snapshot.main_meter_energy_produced_wh is None
-        assert snapshot.feedthrough_energy_consumed_wh is None
-        assert snapshot.feedthrough_energy_produced_wh is None
-        assert snapshot.instant_grid_power_w is None
-        assert snapshot.feedthrough_power_w is None
-
-
-class TestIslandingIsNotInferredFromSilence:
-    """`dsm_state` reads a grid-power measurement, so it needed the same rule.
-
-    The heuristic asks whether power is crossing the service entrance, and
-    concluded "islanded" from a reading at zero. While that zero was fabricated,
-    a panel that had reported nothing at all was declared off-grid — the
-    fabrication propagating into a state a consumer acts on.
-    """
-
-    SERIAL = "sim-40t-001"
-    CORE = "core"
-    FLOWS = "power-flows"
-
-    def _snapshot(self, grid_flow: str | None = None) -> SpanPanelSnapshot:
-        """A panel on battery, with no lugs — so `instant_grid_power_w` is
-        unreported — optionally publishing a `power-flows/grid` reading.
-
-        Battery as the dominant source is what sends the heuristic past its two
-        authoritative answers and down to the measurement.
-        """
-        adapter = SchemaZeroAdapter(serial_number=self.SERIAL, schema=flat_schema(40))
-        adapter.handle_message(
-            f"ebus/5/{self.SERIAL}/$description",
-            json.dumps(
-                {
-                    "nodes": {
-                        self.CORE: {"type": TYPE_CORE},
-                        self.FLOWS: {"type": TYPE_POWER_FLOWS},
-                    }
-                }
-            ),
-        )
-        adapter.handle_message(f"ebus/5/{self.SERIAL}/$state", "ready")
-        adapter.handle_message(f"ebus/5/{self.SERIAL}/{self.CORE}/dominant-power-source", "BATTERY")
-        if grid_flow is not None:
-            adapter.handle_message(f"ebus/5/{self.SERIAL}/{self.FLOWS}/grid", grid_flow)
-        return adapter.build_snapshot()
-
-    def test_unknown_while_no_grid_power_has_been_reported(self) -> None:
-        assert self._snapshot().dsm_state == "UNKNOWN"
-
-    def test_a_reported_zero_still_means_islanded(self) -> None:
-        """The measurement, when it exists, is read exactly as before."""
-        assert self._snapshot(grid_flow="0").dsm_state == "DSM_OFF_GRID"
-
-    def test_a_reported_flow_still_means_on_grid(self) -> None:
-        assert self._snapshot(grid_flow="1500").dsm_state == "DSM_ON_GRID"
 
 
 class TestTheCaptureStillReads:

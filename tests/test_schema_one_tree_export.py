@@ -24,11 +24,10 @@ import pytest
 
 from span_panel_api.models import MaskedTree, MaskedTreeDevice, SpanPanelSnapshot
 from span_panel_api.protocol import TreeExportingAdapter
-from span_panel_api_schema_0 import SchemaZeroAdapter
 from span_panel_api_schema_1 import SchemaOneAdapter, adapter as schema_one_adapter
 from span_panel_api_schema_1.tree_export import export_masked_tree, natural_key, placeholder_ids
 
-from conftest import flat_schema, parent_child_schema
+from conftest import parent_child_schema
 from reference_payloads.captures import CAPTURES, capture_adapter, capture_path, capture_tree, capture_tree_from_document
 from reference_payloads.reidentify import reidentify, rename_devices
 from reference_payloads.schema_one import RetainedTopicTree, devices_from_tree, parent_child_tree, replay
@@ -2161,7 +2160,6 @@ def test_every_json_value_still_parses(case: Case) -> None:
 
 def test_the_adapter_offers_the_export() -> None:
     assert isinstance(capture_adapter(CAPTURES[0]), TreeExportingAdapter)
-    assert not isinstance(SchemaZeroAdapter("sim-40t-001", flat_schema(40)), TreeExportingAdapter)
 
 
 def test_the_adapter_exports_before_the_tree_is_ready() -> None:

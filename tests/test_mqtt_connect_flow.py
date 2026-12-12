@@ -21,11 +21,14 @@ from span_panel_api.mqtt.const import MQTT_FULL_REBUILD_AFTER_FAILURES, MQTT_REC
 from span_panel_api.mqtt.models import MqttClientConfig
 
 from conftest import (
+    CIRCUIT_MESSAGES,
+    DATA_MODEL_VERSION_TOPIC,
     DESCRIBED_CIRCUIT,
     DESCRIPTION_WITH_CIRCUIT,
     FAST_CONTROL_DEADLINES,
     MINIMAL_DESCRIPTION,
     SERIAL,
+    TOPIC_PREFIX,
     TOPIC_PREFIX_SERIAL,
     until_the_parser_exists,
 )
@@ -427,6 +430,7 @@ class TestSpanMqttClientConnect:
         # Feed Homie messages via _on_message to trigger ready detection.
         # Description first (not yet ready), then state (transitions to ready).
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
 
         await asyncio.wait_for(connect_task, timeout=5.0)
@@ -459,17 +463,17 @@ class TestSpanMqttClientConnect:
         import threading
 
         from span_panel_api.adapters import _reset_adapter_cache
-        from span_panel_api_schema_0 import SchemaZeroAdapter
+        from span_panel_api_schema_1 import SchemaOneAdapter
 
         loop_thread = threading.get_ident()
         ran_on: dict[str, int] = {}
 
         class _RecordingEntryPoint:
-            name = "schema_0"
+            name = "schema_1"
 
             def load(self) -> object:
                 ran_on["load"] = threading.get_ident()
-                return SchemaZeroAdapter
+                return SchemaOneAdapter
 
         def _enumerate(group: str) -> list[_RecordingEntryPoint]:
             ran_on["enumerate"] = threading.get_ident()
@@ -489,6 +493,7 @@ class TestSpanMqttClientConnect:
                 connect_task = asyncio.create_task(client.connect())
                 await until_the_parser_exists(client)
                 client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+                client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
                 client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
                 await asyncio.wait_for(connect_task, timeout=5.0)
         finally:
@@ -507,6 +512,8 @@ class TestSpanMqttClientConnect:
         await until_the_parser_exists(client)
 
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -524,8 +531,10 @@ class TestSpanMqttClientConnect:
         # published is refused, so a publishing test needs a panel that carries
         # the circuit it is commanding.
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", DESCRIPTION_WITH_CIRCUIT)
-        # Named, or connect() spends its whole circuit-name wait on this one.
-        client._on_message(f"{TOPIC_PREFIX_SERIAL}/{DESCRIBED_CIRCUIT}/name", "Kitchen Lights")
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
+        # Described, named and ready, or connect() spends its whole wait on it.
+        for topic, payload in CIRCUIT_MESSAGES:
+            client._on_message(topic, payload)
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -541,8 +550,11 @@ class TestSpanMqttClientConnect:
         await until_the_parser_exists(client)
 
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", DESCRIPTION_WITH_CIRCUIT)
-        # Named, or connect() spends its whole circuit-name wait on this one.
-        client._on_message(f"{TOPIC_PREFIX_SERIAL}/{DESCRIBED_CIRCUIT}/name", "Kitchen Lights")
+
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
+        # Described, named and ready, or connect() spends its whole wait on it.
+        for topic, payload in CIRCUIT_MESSAGES:
+            client._on_message(topic, payload)
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -557,6 +569,8 @@ class TestSpanMqttClientConnect:
         await until_the_parser_exists(client)
 
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -591,6 +605,8 @@ class TestSpanMqttClientConnect:
         await until_the_parser_exists(client)
 
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -606,7 +622,9 @@ class TestSpanMqttClientConnect:
             ReasonCode(packetType=2, aName="Success"),
             None,
         )
-        mqtt_client_mock.subscribe.assert_called_once_with([(f"{TOPIC_PREFIX_SERIAL}/#", 0)])
+        # The parent/child parser subscribes to the whole domain: a panel's
+        # children are devices of their own, published beside it, not under it.
+        mqtt_client_mock.subscribe.assert_called_once_with([(f"{TOPIC_PREFIX}/#", 0)])
 
         await client.close()
 
@@ -924,6 +942,7 @@ class TestSpanMqttClientAccumulatorReset:
         connect_task = asyncio.create_task(client.connect())
         await until_the_parser_exists(client)
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -950,6 +969,7 @@ class TestSpanMqttClientAccumulatorReset:
         connect_task = asyncio.create_task(client.connect())
         await until_the_parser_exists(client)
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         await asyncio.wait_for(connect_task, timeout=5.0)
 
@@ -971,6 +991,7 @@ class TestSpanMqttClientAccumulatorReset:
         # schema-derived *input*, observable as the same mapping once ready again.
         assert client.field_metadata is None
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$description", MINIMAL_DESCRIPTION)
+        client._on_message(DATA_MODEL_VERSION_TOPIC, "1.0")
         client._on_message(f"{TOPIC_PREFIX_SERIAL}/$state", "ready")
         assert client.field_metadata == field_metadata_before
 

@@ -8,11 +8,9 @@ it, or not declared at all, has no target.
 
 from __future__ import annotations
 
-from conftest import flat_schema
 from reference_payloads.schema_one import replay
 from reference_payloads.synthetic_trees import PANEL_ID, SyntheticDevice, evse, panel, tree
 from span_panel_api.models import ControlTarget, SpanEvseSnapshot
-from span_panel_api_schema_0 import SchemaZeroAdapter
 
 
 def _charger(device: SyntheticDevice) -> SpanEvseSnapshot:
@@ -44,12 +42,6 @@ def test_a_charger_with_no_lock_has_none() -> None:
     )
 
     assert _charger(unlocked).lock_control is None
-
-
-def test_a_flat_panel_offers_no_lock_control() -> None:
-    snapshot = SchemaZeroAdapter(serial_number="sim-40t-001", schema=flat_schema(40)).build_snapshot()
-
-    assert all(charger.lock_control is None for charger in snapshot.evse.values())
 
 
 def test_the_declared_lock_states_are_reported() -> None:

@@ -506,16 +506,15 @@ def test_a_second_bess_is_modelled_not_adopted() -> None:
     assert {record.device_id for record in snapshot.batteries.values()} == {"bess", "bess-2"}
 
 
-# -- schema_0 adopts nothing -------------------------------------------------
+# -- An adapter that does not adopt leaves the field empty -------------------
 
 
 def test_the_snapshot_field_defaults_empty() -> None:
     """What makes the field additive rather than a protocol change.
 
-    schema_0 never populates it: flat has no device tree to find an unmodelled
-    device in. A default of `()` is what lets that adapter stay untouched and
-    keeps `adopted_devices` off `SchemaAdapter`, whose members are required of
-    every adapter package.
+    An adapter with no device tree to find an unmodelled device in never
+    populates it. A default of `()` is what keeps `adopted_devices` off
+    `SchemaAdapter`, whose members are required of every adapter package.
     """
     assert SpanPanelSnapshot.__dataclass_fields__["adopted_devices"].default == ()
 

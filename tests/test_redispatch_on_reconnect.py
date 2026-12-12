@@ -121,20 +121,20 @@ async def _panel_publishes_version(client: SpanMqttClient, version: str | None) 
 
 @pytest.mark.asyncio
 async def test_a_generation_change_rebuilds_the_parser() -> None:
-    """The upgrade case: a flat panel starts publishing v1.0.
+    """The upgrade case: a v1.0 panel starts publishing v2.0.
 
     Asserting the adapter *instance* changed and carries the new version, rather than
     a log line -- the parser is what reads the tree, so it is the thing that has to
     move.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     before = client.adapter
 
-    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("1.0")):
-        await _panel_publishes_version(client, "1.0")
+    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("2.0")):
+        await _panel_publishes_version(client, "2.0")
 
     assert client.adapter is not before, "the parser must be rebuilt, not reused"
-    assert client.data_model_version == "1.0"
+    assert client.data_model_version == "2.0"
 
 
 @pytest.mark.asyncio
@@ -145,12 +145,12 @@ async def test_the_new_parsers_topics_are_subscribed() -> None:
     subscribes to its own topics receives nothing and reports an empty panel -- which
     looks like a panel that has gone away rather than one that was mis-read.
     """
-    client, bridge = _client(None)
+    client, bridge = _client("1.0")
 
-    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("1.0")):
-        await _panel_publishes_version(client, "1.0")
+    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("2.0")):
+        await _panel_publishes_version(client, "2.0")
 
-    assert bridge.subscriptions == ["topics/for/1.0"]
+    assert bridge.subscriptions == ["topics/for/2.0"]
 
 
 @pytest.mark.asyncio
@@ -206,7 +206,7 @@ async def test_http_lagging_the_broker_is_retried_not_abandoned() -> None:
     attempt means the wrong parser stays for the rest of the session, which is exactly
     what was observed live.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     before = client.adapter
     attempts = 0
 
@@ -215,14 +215,14 @@ async def test_http_lagging_the_broker_is_retried_not_abandoned() -> None:
         attempts += 1
         if attempts < 3:
             raise SpanPanelConnectionError("Cannot reach panel")
-        return _Schema("1.0")
+        return _Schema("2.0")
 
     with (
         patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=_lags_then_answers),
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_INITIAL_S", 0),
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_MAX_S", 0),
     ):
-        await _panel_publishes_version(client, "1.0")
+        await _panel_publishes_version(client, "2.0")
 
     assert attempts >= 3, "the fetch must be retried while HTTP is still coming up"
     assert client.adapter is not before, "the parser must swap once the fetch succeeds"
@@ -239,7 +239,7 @@ async def test_a_panel_that_is_not_serving_http_yet_leaves_the_parser_alone() ->
     the two schemas share no topic shape — and the wait keeps going rather than
     giving up, because nothing else will start it again.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     before = client.adapter
 
     with (
@@ -250,7 +250,7 @@ async def test_a_panel_that_is_not_serving_http_yet_leaves_the_parser_alone() ->
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_INITIAL_S", 0),
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_MAX_S", 0),
     ):
-        await _panel_publishes_version(client, "1.0")
+        await _panel_publishes_version(client, "2.0")
 
         assert client.adapter is before
         assert client._redispatch_in_flight, (
@@ -269,25 +269,25 @@ async def test_a_consumer_is_told_the_generation_changed() -> None:
     """Swapping the parser restores reading, not topology.
 
     A consumer builds its devices and entities from the tree as it looked at setup.
-    v1.0 introduces a MID the flat tree has no equivalent for and re-keys the EVSEs,
-    so a parser swap alone leaves the panel reading correctly while still showing the
-    old device set — observed live, where data flowed and a manual reload was still
-    needed. Only the consumer can rebuild that, so it is told rather than guessed at.
+    A new generation can introduce devices the old tree has no equivalent for -- v1.0
+    added a MID the flat tree lacked and re-keyed the EVSEs -- so a parser swap alone
+    leaves the panel reading correctly while still showing the old device set,
+    observed live, where data flowed and a manual reload was still needed. Only the consumer can rebuild that, so it is told rather than guessed at.
 
     Fired after the swap, so a consumer inspecting the client from inside the callback
     sees the generation it is being told about rather than the one being replaced.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     seen: list[tuple[str | None, str | None, str | None]] = []
 
     client.register_schema_change_callback(
         lambda previous, current: seen.append((previous, current, client.data_model_version))
     )
 
-    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("1.0")):
-        await _panel_publishes_version(client, "1.0")
+    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("2.0")):
+        await _panel_publishes_version(client, "2.0")
 
-    assert seen == [(None, "1.0", "1.0")]
+    assert seen == [("1.0", "2.0", "2.0")]
 
 
 @pytest.mark.asyncio
@@ -318,15 +318,15 @@ async def test_a_raising_consumer_does_not_break_the_swap() -> None:
     subscriber raising mid-teardown is a realistic outcome rather than a hypothetical
     one. It must not leave the client half-swapped.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     client.register_schema_change_callback(lambda _p, _c: (_ for _ in ()).throw(RuntimeError("boom")))
     reached: list[str] = []
     client.register_schema_change_callback(lambda _p, _c: reached.append("second"))
 
-    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("1.0")):
-        await _panel_publishes_version(client, "1.0")
+    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=_Schema("2.0")):
+        await _panel_publishes_version(client, "2.0")
 
-    assert client.data_model_version == "1.0", "the swap must stand"
+    assert client.data_model_version == "2.0", "the swap must stand"
     assert reached == ["second"], "one raising subscriber must not starve the others"
 
 
@@ -348,7 +348,7 @@ async def test_a_rebooting_panel_answering_502_is_waited_for_not_abandoned() -> 
     never retrieved`, both stayed on the flat parser, and neither recovered
     without a manual reload.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     before = client.adapter
     attempts = 0
 
@@ -357,14 +357,14 @@ async def test_a_rebooting_panel_answering_502_is_waited_for_not_abandoned() -> 
         attempts += 1
         if attempts < 3:
             raise SpanPanelServerError("Panel not ready: HTTP 502 fetching the Homie schema", 502)
-        return _Schema("1.0")
+        return _Schema("2.0")
 
     with (
         patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=_five_oh_two_then_ready),
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_INITIAL_S", 0),
         patch("span_panel_api.mqtt.client._REDISPATCH_RETRY_MAX_S", 0),
     ):
-        await _panel_publishes_version(client, "1.0")
+        await _panel_publishes_version(client, "2.0")
 
     assert attempts >= 3, "a 502 must be retried rather than ending the attempt"
     assert client.adapter is not before, "the parser must swap once the panel answers"
@@ -381,14 +381,14 @@ async def test_an_unexpected_failure_leaves_a_usable_message_rather_than_a_bare_
     method exists to prevent, reached by a different route. The user's remedy is
     a reload, and nothing else is going to tell them so.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     before = client.adapter
 
     with patch(
         "span_panel_api.mqtt.client.get_homie_schema",
         side_effect=RuntimeError("something nobody predicted"),
     ):
-        await _panel_publishes_version(client, "1.0")
+        await _panel_publishes_version(client, "2.0")
 
     assert client.adapter is before
     assert "Reload the integration" in caplog.text
@@ -411,7 +411,7 @@ async def test_the_backoff_reaches_a_steady_state_rather_than_growing() -> None:
     same mistake as the window test it replaced. These are the sleeps the real
     function performed.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     slept: list[float] = []
     attempts = 0
 
@@ -420,7 +420,7 @@ async def test_the_backoff_reaches_a_steady_state_rather_than_growing() -> None:
         attempts += 1
         if attempts < 30:
             raise SpanPanelServerError("Panel not ready: HTTP 502", 502)
-        return _Schema("1.0")
+        return _Schema("2.0")
 
     async def _record(seconds: float) -> None:
         slept.append(seconds)
@@ -450,7 +450,7 @@ async def test_the_wait_does_not_end_on_its_own() -> None:
     that finishes booting afterwards produces neither, so exhausting a bound
     means stranded until a human reloads.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
     attempts = 0
 
     def _ready_far_later(*_a: object, **_k: object) -> _Schema:
@@ -458,7 +458,7 @@ async def test_the_wait_does_not_end_on_its_own() -> None:
         attempts += 1
         if attempts < 40:  # well past any bound this ever had
             raise SpanPanelServerError("Panel not ready: HTTP 502", 502)
-        return _Schema("1.0")
+        return _Schema("2.0")
 
     with (
         patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=_ready_far_later),
@@ -478,7 +478,7 @@ async def test_the_wait_ends_promptly_when_the_client_is_closed() -> None:
     the sleep. Without this, waiting forever would mean a Home Assistant
     shutdown or a config-entry unload waiting with it.
     """
-    client, _ = _client(None)
+    client, _ = _client("1.0")
 
     with (
         patch(

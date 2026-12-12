@@ -105,21 +105,27 @@ def test_schema_adapter_construction_signature_matches_its_implementation() -> N
     """
     import inspect
 
-    from span_panel_api_schema_0 import SchemaZeroAdapter
     from span_panel_api.protocol import SchemaAdapter
+    from span_panel_api_schema_1 import SchemaOneAdapter
 
     declared = list(inspect.signature(SchemaAdapter.__init__).parameters)
-    implemented = list(inspect.signature(SchemaZeroAdapter.__init__).parameters)
+    # Keyword-only parameters past the protocol's are the adapter's own
+    # (a test clock), and the transport never passes them.
+    implemented = [
+        name
+        for name, parameter in inspect.signature(SchemaOneAdapter.__init__).parameters.items()
+        if parameter.kind is not inspect.Parameter.KEYWORD_ONLY
+    ]
 
     assert declared == ["self", "serial_number", "schema"]
-    assert implemented == declared, f"SchemaZeroAdapter.__init__{implemented} does not match the protocol {declared}"
+    assert implemented == declared, f"SchemaOneAdapter.__init__{implemented} does not match the protocol {declared}"
 
 
 def test_adapter_missing_error_reports_what_is_installed() -> None:
     from span_panel_api.exceptions import SpanPanelAdapterMissingError
 
-    err = SpanPanelAdapterMissingError(needed="schema_1", reason="data-model-version='1.0'", available=["schema_0"])
-    assert err.needed == "schema_1"
-    assert err.available == ["schema_0"]
+    err = SpanPanelAdapterMissingError(needed="schema_2", reason="data-model-version='2.0'", available=["schema_1"])
+    assert err.needed == "schema_2"
+    assert err.available == ["schema_1"]
+    assert "schema_2" in str(err)
     assert "schema_1" in str(err)
-    assert "schema_0" in str(err)

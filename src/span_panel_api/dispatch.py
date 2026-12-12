@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 
-from .adapters import DEFAULT_ADAPTER_KEY
+from .adapters import FLAT_SCHEMA_KEY
 from .exceptions import SpanPanelSchemaVersionError
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,13 +30,13 @@ def select_adapter_key(data_model_version: str | None) -> tuple[str, str]:
     firmware that introduced the parent/child model, so a panel that does not
     publish it is speaking the flat schema. SPAN confirmed this holds over REST
     as well as MQTT, which is what makes dispatch possible before the broker is
-    opened.
+    opened. Its key, `FLAT_SCHEMA_KEY`, still names a schema generation, which
+    is what the transport compares to notice a firmware change, but no adapter
+    answers it: `resolve_adapter` refuses it by name.
 
-    Presence is never read as flat. Falling back to schema_0 for a value we do
-    not recognise would hand a parent/child panel to the flat parser, which does
-    not fail — it produces plausible but wrong power and energy figures. A wrong
-    number in Home Assistant is worse than an error, so anything present and
-    unreadable raises instead.
+    Presence is never read as flat. Reading a value we do not recognise as flat
+    would hand a parent/child panel to the wrong schema generation, and anything
+    present and unreadable raises instead.
 
     Between those two poles sits a value whose major is unambiguous even though
     its full form is not canonical ('1', '1_0'). That is not a guess: the
@@ -54,7 +54,7 @@ def select_adapter_key(data_model_version: str | None) -> tuple[str, str]:
             extracted from it.
     """
     if data_model_version is None:
-        return DEFAULT_ADAPTER_KEY, "data-model-version absent (flat schema)"
+        return FLAT_SCHEMA_KEY, "data-model-version absent (flat schema)"
 
     if (match := _DMV_CANONICAL.match(data_model_version)) is not None:
         return f"schema_{int(match.group(1))}", f"data-model-version={data_model_version!r}"

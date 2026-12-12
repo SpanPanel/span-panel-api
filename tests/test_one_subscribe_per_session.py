@@ -37,39 +37,69 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 import pytest
 
-from span_panel_api.adapters import resolve_adapter
+from span_panel_api.adapters import _reset_adapter_cache, resolve_adapter
 from span_panel_api.exceptions import SpanPanelConnectionError
 from span_panel_api.models import V2HomieSchema
 from span_panel_api.mqtt.client import SpanMqttClient
 from span_panel_api.mqtt.connection import AsyncMqttBridge
 from span_panel_api.mqtt.models import MqttClientConfig, MqttTransport
 from span_panel_api.protocol import SchemaAdapter
-from span_panel_api_schema_0.adapter import SchemaZeroAdapter
-from span_panel_api_schema_0.const import WILDCARD_TOPIC_FMT
+from span_panel_api_schema_1 import SchemaOneAdapter
 
 from conftest import (
+    CIRCUIT_MESSAGES,
+    DATA_MODEL_VERSION_TOPIC,
     DESCRIPTION_WITH_CIRCUIT,
     MINIMAL_DESCRIPTION,
     SERIAL,
     TOPIC_PREFIX_SERIAL,
-    flat_schema,
     parent_child_schema,
 )
-
-_FLAT_FILTER = WILDCARD_TOPIC_FMT.format(serial=SERIAL)
-"""What the flat parser subscribes to: the panel's own device."""
+from installed_adapters import NextGenerationAdapter
 
 _PARENT_CHILD_FILTER = "ebus/5/#"
 """What the parent/child parser subscribes to: every device, since children are the panel's peers."""
 
-_DATA_MODEL_VERSION_TOPIC = f"{TOPIC_PREFIX_SERIAL}/info/data-model-version"
+_PANEL_FILTER = f"{TOPIC_PREFIX_SERIAL}/#"
+"""The panel's own device: inside `_PARENT_CHILD_FILTER`, so a session holding both is delivered its messages twice."""
 
-_FLAT_TREE: dict[str, str] = {
+_TREE: dict[str, str] = {
     f"{TOPIC_PREFIX_SERIAL}/$description": MINIMAL_DESCRIPTION,
+    DATA_MODEL_VERSION_TOPIC: "1.0",
     f"{TOPIC_PREFIX_SERIAL}/$state": "ready",
-    **{f"{TOPIC_PREFIX_SERIAL}/core/property-{index}": str(index) for index in range(8)},
 }
-"""A retained tree the flat parser reads as ready: described first, then `$state`."""
+"""A retained tree the parent/child parser reads as ready: described, versioned, then `$state`."""
+
+
+class _NextGeneration(NextGenerationAdapter):
+    """The suite's next-generation parser (`installed_adapters`), naming a filter of its own.
+
+    Only one generation ships, so a swap between two installed parsers needs a
+    second one; its filter overlaps the first's, which is the case a swap that
+    left the old filter subscribed would deliver twice.
+    """
+
+    def topics_to_subscribe(self) -> list[str]:
+        return [_PANEL_FILTER]
+
+
+class _EntryPoint:
+    def __init__(self, name: str, value: type[SchemaAdapter]) -> None:
+        self.name = name
+        self._value = value
+
+    def load(self) -> type[SchemaAdapter]:
+        return self._value
+
+
+@pytest.fixture
+def _two_generations() -> Iterator[None]:
+    """Install `_NextGeneration` beside the shipped parser, for the swap between them."""
+    _reset_adapter_cache()
+    installed = [_EntryPoint("schema_1", SchemaOneAdapter), _EntryPoint("schema_2", _NextGeneration)]
+    with patch("span_panel_api.adapters.entry_points", return_value=installed):
+        yield
+    _reset_adapter_cache()
 
 
 @dataclass
@@ -583,6 +613,11 @@ async def _serving(tree: dict[str, str], schema: V2HomieSchema | None, use_tls: 
     With no `schema` the client fetches one at connect, as a directly constructed
     client does. With `use_tls` it has no pinned CA, so its bridge fetches one
     from the panel on every connect.
+
+    Either way the panel's REST schema answers `schema`, or the parent/child one,
+    for the whole session: the first connection edge comes before the retained
+    `info/data-model-version`, so the client rereads the generation then, and that
+    read must not reach the network. A test that steers a fetch patches over it.
     """
     broker = _Broker(asyncio.get_running_loop(), tree)
     client = SpanMqttClient(
@@ -591,7 +626,11 @@ async def _serving(tree: dict[str, str], schema: V2HomieSchema | None, use_tls: 
         broker_config=MqttClientConfig(broker_host="broker.local", username="u", password="p", use_tls=use_tls),
         schema=schema,
     )
-    with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
+    served = schema if schema is not None else parent_child_schema()
+    with (
+        patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client),
+        patch("span_panel_api.mqtt.client.get_homie_schema", return_value=served),
+    ):
         try:
             yield _Panel(client, broker)
         finally:
@@ -661,8 +700,8 @@ def _quick_reconnects(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def panel() -> AsyncIterator[_Panel]:
-    """A connected-on-demand client on a plaintext broker serving `_FLAT_TREE`."""
-    async with _serving(_FLAT_TREE, flat_schema()) as served:
+    """A connected-on-demand client on a plaintext broker serving `_TREE`."""
+    async with _serving(_TREE, parent_child_schema()) as served:
         yield served
 
 
@@ -678,8 +717,8 @@ async def test_connect_subscribes_once_and_receives_the_tree_once(panel: _Panel)
     """The defect as measured: the first connection asked for the tree twice and got it twice."""
     session = await _connected(panel)
 
-    assert session.subscribed == [_FLAT_FILTER]
-    assert sorted(session.delivered) == sorted(_FLAT_TREE)
+    assert session.subscribed == [_PARENT_CHILD_FILTER]
+    assert sorted(session.delivered) == sorted(_TREE)
 
 
 @pytest.mark.asyncio
@@ -718,8 +757,8 @@ async def test_a_session_paho_replaces_without_a_disconnect_is_subscribed_once(p
     await panel.quiesce()
 
     second = panel.broker.sessions[1]
-    assert second.subscribed == [_FLAT_FILTER]
-    assert sorted(second.delivered) == sorted(_FLAT_TREE)
+    assert second.subscribed == [_PARENT_CHILD_FILTER]
+    assert sorted(second.delivered) == sorted(_TREE)
 
 
 @pytest.mark.asyncio
@@ -733,8 +772,8 @@ async def test_a_reconnect_subscribes_its_session_once(panel: _Panel) -> None:
     await panel.quiesce()
 
     reconnected = panel.broker.sessions[1]
-    assert reconnected.subscribed == [_FLAT_FILTER]
-    assert sorted(reconnected.delivered) == sorted(_FLAT_TREE)
+    assert reconnected.subscribed == [_PARENT_CHILD_FILTER]
+    assert sorted(reconnected.delivered) == sorted(_TREE)
     assert await panel.client.ping() is True
 
 
@@ -752,40 +791,42 @@ async def test_a_rebuilt_client_subscribes_its_session_once(panel: _Panel) -> No
 
     rebuilt = panel.broker.sessions[1]
     assert [built.session for built in panel.broker.clients] == [panel.broker.sessions[0], rebuilt]
-    assert rebuilt.subscribed == [_FLAT_FILTER]
-    assert sorted(rebuilt.delivered) == sorted(_FLAT_TREE)
+    assert rebuilt.subscribed == [_PARENT_CHILD_FILTER]
+    assert sorted(rebuilt.delivered) == sorted(_TREE)
     parser = panel.client.adapter
     assert parser is not None and parser is not old_parser
     assert parser.is_ready()
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_two_generations")
 async def test_a_generation_swap_moves_the_live_session_to_the_new_parsers_filter(panel: _Panel) -> None:
     """The new parser has seen none of the tree, so it is subscribed for it once, and the old filter is dropped.
 
-    Left subscribed, the flat parser's filter overlaps the parent/child one, and the
+    Left subscribed, the old parser's filter overlaps the new one, and the
     broker delivers every message under the panel's device once per matching
     filter: every reading twice until the next reconnect.
     """
     session = await _connected(panel)
     subscribed = len(session.subscribed)
 
-    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=parent_child_schema()):
-        panel.broker.publish(_DATA_MODEL_VERSION_TOPIC, "1.0")
-        await panel.until(lambda: panel.client.data_model_version == "1.0", "the parser swap")
+    with patch("span_panel_api.mqtt.client.get_homie_schema", return_value=parent_child_schema("2.0")):
+        panel.broker.publish(DATA_MODEL_VERSION_TOPIC, "2.0")
+        await panel.until(lambda: panel.client.data_model_version == "2.0", "the parser swap")
         await panel.quiesce()
 
-    assert session.subscribed[subscribed:] == [_PARENT_CHILD_FILTER]
-    assert session.unsubscribed == [_FLAT_FILTER]
-    assert session.filters == [_PARENT_CHILD_FILTER]
+    assert session.subscribed[subscribed:] == [_PANEL_FILTER]
+    assert session.unsubscribed == [_PARENT_CHILD_FILTER]
+    assert session.filters == [_PANEL_FILTER]
 
     delivered = len(session.delivered)
-    panel.broker.publish(f"{TOPIC_PREFIX_SERIAL}/core/property-0", "changed")
+    panel.broker.publish(f"{TOPIC_PREFIX_SERIAL}/info/property-0", "changed")
     await panel.quiesce()
-    assert session.delivered[delivered:] == [f"{TOPIC_PREFIX_SERIAL}/core/property-0"]
+    assert session.delivered[delivered:] == [f"{TOPIC_PREFIX_SERIAL}/info/property-0"]
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_two_generations")
 async def test_a_swap_finished_while_disconnected_is_subscribed_by_the_next_session(panel: _Panel) -> None:
     """Nothing is lost when the swap lands between sessions: the next one subscribes the new parser's filter, once."""
     await _connected(panel)
@@ -794,25 +835,26 @@ async def test_a_swap_finished_while_disconnected_is_subscribed_by_the_next_sess
 
     async def schema_once_released(*_args: object, **_kwargs: object) -> V2HomieSchema:
         await release.wait()
-        return parent_child_schema()
+        return parent_child_schema("2.0")
 
     with patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=schema_once_released):
-        panel.broker.publish(_DATA_MODEL_VERSION_TOPIC, "1.0")
+        panel.broker.publish(DATA_MODEL_VERSION_TOPIC, "2.0")
         await panel.quiesce()
         panel.broker.refusing = True
         paho.drop()
         release.set()
-        await panel.until(lambda: panel.client.data_model_version == "1.0", "the parser swap")
+        await panel.until(lambda: panel.client.data_model_version == "2.0", "the parser swap")
         assert len(panel.broker.sessions) == 1
         panel.broker.refusing = False
         await panel.until(lambda: len(panel.broker.sessions) == 2, "the reconnected session")
         await panel.quiesce()
 
     reconnected = panel.broker.sessions[1]
-    assert reconnected.subscribed == [_PARENT_CHILD_FILTER]
+    assert reconnected.subscribed == [_PANEL_FILTER]
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_two_generations")
 async def test_a_swap_between_connect_and_connack_is_subscribed_once_by_the_connack(
     panel: _Panel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -830,32 +872,32 @@ async def test_a_swap_between_connect_and_connack_is_subscribed_once_by_the_conn
 
     async def schema_once_released(*_args: object, **_kwargs: object) -> V2HomieSchema:
         await release.wait()
-        return parent_child_schema()
+        return parent_child_schema("2.0")
 
     with patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=schema_once_released):
-        panel.broker.publish(_DATA_MODEL_VERSION_TOPIC, "1.0")
+        panel.broker.publish(DATA_MODEL_VERSION_TOPIC, "2.0")
         await panel.quiesce()
         panel.broker.holding_connacks = True
         paho.drop()
         await panel.until(lambda: len(panel.broker.sessions) == 2, "the reconnect's CONNECT")
         awaiting = panel.broker.sessions[1]
         release.set()
-        await panel.until(lambda: panel.client.data_model_version == "1.0", "the parser swap")
+        await panel.until(lambda: panel.client.data_model_version == "2.0", "the parser swap")
         assert awaiting.subscribed == [], "nothing may be subscribed before the CONNACK"
         panel.broker.release_connacks()
         await panel.until(lambda: bool(awaiting.subscribed), "the CONNACK's SUBSCRIBE")
         await panel.quiesce()
 
-    assert awaiting.subscribed == [_PARENT_CHILD_FILTER]
+    assert awaiting.subscribed == [_PANEL_FILTER]
 
 
 @pytest.mark.asyncio
 async def test_one_string_is_refused_rather_than_read_as_one_filter_per_character() -> None:
     """A `str` is a `Sequence[str]` to the type checker, and would subscribe `e`, `b`, ..., `#`."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
 
         with pytest.raises(TypeError, match="not one string"):
             bridge.set_subscriptions(_PARENT_CHILD_FILTER)
@@ -863,7 +905,7 @@ async def test_one_string_is_refused_rather_than_read_as_one_filter_per_characte
         await bridge.connect()
         await bridge.disconnect()
 
-    assert broker.sessions[0].subscribed == [_FLAT_FILTER], "a refused call changes nothing"
+    assert broker.sessions[0].subscribed == [_PANEL_FILTER], "a refused call changes nothing"
 
 
 @pytest.mark.parametrize(
@@ -885,10 +927,10 @@ async def test_a_malformed_filter_is_refused_where_it_is_set(topic_filter: str) 
     where paho's own refusal escapes the read callback and the connect it belongs
     to waits out its timeout instead.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
 
         with pytest.raises(ValueError, match="(?i)topic filter"):
             bridge.set_subscriptions([_PARENT_CHILD_FILTER, topic_filter])
@@ -896,14 +938,14 @@ async def test_a_malformed_filter_is_refused_where_it_is_set(topic_filter: str) 
         await bridge.connect()
         await bridge.disconnect()
 
-    assert broker.sessions[0].subscribed == [_FLAT_FILTER], "a refused call changes nothing"
+    assert broker.sessions[0].subscribed == [_PANEL_FILTER], "a refused call changes nothing"
 
 
 @pytest.mark.asyncio
 async def test_every_well_formed_filter_is_accepted() -> None:
     """The check refuses what MQTT refuses, and nothing more."""
     filters = ["#", "+", "+/+/#", "ebus/5/+/$state", "/", "ebus//5"]
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         bridge.set_subscriptions(filters)
@@ -943,9 +985,9 @@ async def test_close_while_connect_fetches_the_schema_opens_no_session() -> None
     async def schema_once_released(*_args: object, **_kwargs: object) -> V2HomieSchema:
         fetching.set()
         await fetched.wait()
-        return flat_schema()
+        return parent_child_schema()
 
-    async with _serving(_FLAT_TREE, None) as panel:
+    async with _serving(_TREE, None) as panel:
         with patch("span_panel_api.mqtt.client.get_homie_schema", side_effect=schema_once_released):
             await _close_while_connect_waits(panel, fetching.is_set, fetched.set)
 
@@ -968,7 +1010,7 @@ async def test_close_while_connect_preloads_the_parser_opens_no_session() -> Non
             assert loaded.wait(timeout=5), "the test never released the preload"
         return resolve_adapter(key, reason)
 
-    async with _serving(_FLAT_TREE, flat_schema()) as panel:
+    async with _serving(_TREE, parent_child_schema()) as panel:
         with patch("span_panel_api.mqtt.client.resolve_adapter", resolve_once_released):
             await _close_while_connect_waits(panel, loading.is_set, loaded.set)
 
@@ -986,9 +1028,9 @@ async def test_close_while_connect_reads_package_metadata_opens_no_session() -> 
     def metadata_once_released() -> tuple[list[str], str]:
         reading.set()
         assert read.wait(timeout=5), "the test never released the metadata read"
-        return ["schema_0"], "0.0.0"
+        return ["schema_1"], "0.0.0"
 
-    async with _serving(_FLAT_TREE, flat_schema()) as panel:
+    async with _serving(_TREE, parent_child_schema()) as panel:
         with patch("span_panel_api.mqtt.client._metadata_for_the_log", metadata_once_released):
             await _close_while_connect_waits(panel, reading.is_set, read.set)
 
@@ -999,7 +1041,7 @@ async def test_close_while_connect_reads_package_metadata_opens_no_session() -> 
 @pytest.mark.asyncio
 async def test_close_while_the_bridge_awaits_its_connack_reports_the_close_at_once() -> None:
     """The bridge's wait for its CONNACK ends when close() disconnects it, rather than running out its 15 s."""
-    async with _serving(_FLAT_TREE, flat_schema()) as panel:
+    async with _serving(_TREE, parent_child_schema()) as panel:
         panel.broker.holding_connacks = True
         await _close_while_connect_waits(panel, lambda: bool(panel.broker.held), lambda: None)
 
@@ -1011,7 +1053,7 @@ async def test_close_while_the_bridge_awaits_its_connack_reports_the_close_at_on
 @pytest.mark.asyncio
 async def test_close_during_the_bridges_blocking_connect_reports_the_close() -> None:
     """The executor connect returned to a bridge close() had disconnected: in 3.8.0 an `AttributeError`."""
-    async with _serving(_FLAT_TREE, flat_schema()) as panel:
+    async with _serving(_TREE, parent_child_schema()) as panel:
         gate = threading.Event()
         panel.broker.connect_gate = gate
         await _close_while_connect_waits(panel, panel.broker.connecting.is_set, gate.set)
@@ -1036,7 +1078,7 @@ async def test_close_while_the_bridge_fetches_an_unpinned_ca_opens_no_session() 
         await fetched.wait()
         return "PEM"
 
-    async with _serving(_FLAT_TREE, flat_schema(), use_tls=True) as panel:
+    async with _serving(_TREE, parent_child_schema(), use_tls=True) as panel:
         with (
             patch("span_panel_api.mqtt.connection.download_ca_cert", side_effect=ca_once_released),
             patch("span_panel_api.mqtt.connection.build_panel_ssl_context", return_value=ssl.create_default_context()),
@@ -1052,7 +1094,7 @@ async def test_close_while_connect_waits_for_ready_reports_the_close_at_once() -
     """Connected and subscribed, then closed: the wait for a ready tree ends there, rather than running out its 30 s."""
     never_ready = {f"{TOPIC_PREFIX_SERIAL}/$description": MINIMAL_DESCRIPTION}
 
-    async with _serving(never_ready, flat_schema()) as panel:
+    async with _serving(never_ready, parent_child_schema()) as panel:
         await _close_while_connect_waits(
             panel, lambda: bool(panel.broker.sessions) and bool(panel.broker.sessions[0].subscribed), lambda: None
         )
@@ -1064,9 +1106,14 @@ async def test_close_while_connect_waits_for_ready_reports_the_close_at_once() -
 @pytest.mark.asyncio
 async def test_close_while_connect_waits_for_labels_reports_the_close() -> None:
     """The tree is ready and its circuit's name is still to come when close() lands: connect() does not return as if connected."""
-    unnamed = {f"{TOPIC_PREFIX_SERIAL}/$description": DESCRIPTION_WITH_CIRCUIT, f"{TOPIC_PREFIX_SERIAL}/$state": "ready"}
+    unnamed = {
+        f"{TOPIC_PREFIX_SERIAL}/$description": DESCRIPTION_WITH_CIRCUIT,
+        DATA_MODEL_VERSION_TOPIC: "1.0",
+        f"{TOPIC_PREFIX_SERIAL}/$state": "ready",
+        **{topic: payload for topic, payload in CIRCUIT_MESSAGES if not topic.endswith("/info/name")},
+    }
 
-    async with _serving(unnamed, flat_schema()) as panel:
+    async with _serving(unnamed, parent_child_schema()) as panel:
 
         def settling() -> bool:
             parser = panel.client.adapter
@@ -1078,8 +1125,8 @@ async def test_close_while_connect_waits_for_labels_reports_the_close() -> None:
         assert not session.open
 
 
-class _MalformedTopics(SchemaZeroAdapter):
-    """A flat parser naming a filter MQTT refuses."""
+class _MalformedTopics(SchemaOneAdapter):
+    """A parser naming a filter MQTT refuses."""
 
     def topics_to_subscribe(self) -> list[str]:
         return ["ebus/#/core"]
@@ -1088,13 +1135,13 @@ class _MalformedTopics(SchemaZeroAdapter):
 @pytest.mark.asyncio
 async def test_a_parser_whose_topics_are_refused_is_not_installed() -> None:
     """The refusal reaches connect()'s caller, and leaves no parser that no session could ever feed."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     client = SpanMqttClient(
         host="192.168.1.1",
         serial_number=SERIAL,
         broker_config=MqttClientConfig(broker_host="broker.local", username="u", password="p", use_tls=False),
         adapter_factory=_MalformedTopics,
-        schema=flat_schema(),
+        schema=parent_child_schema(),
     )
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         try:
@@ -1122,29 +1169,29 @@ async def _reconnected(broker: _Broker) -> _Session:
 @pytest.mark.asyncio
 async def test_subscribe_adds_a_topic_once_and_every_later_session_renews_it() -> None:
     """The 3.8.0 method, kept: one SUBSCRIBE for a topic not yet held, none for one that is, and each renewed once."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         [first] = broker.sessions
 
         bridge.subscribe(_CONSUMER_TOPIC)
-        assert first.subscribed == [_FLAT_FILTER, _CONSUMER_TOPIC]
+        assert first.subscribed == [_PANEL_FILTER, _CONSUMER_TOPIC]
         bridge.subscribe(_CONSUMER_TOPIC)
-        bridge.subscribe(_FLAT_FILTER)
-        assert first.subscribed == [_FLAT_FILTER, _CONSUMER_TOPIC], "a topic already held sends nothing"
+        bridge.subscribe(_PANEL_FILTER)
+        assert first.subscribed == [_PANEL_FILTER, _CONSUMER_TOPIC], "a topic already held sends nothing"
 
         second = await _reconnected(broker)
         await bridge.disconnect()
 
-    assert sorted(second.subscribed) == sorted([_FLAT_FILTER, _CONSUMER_TOPIC])
+    assert sorted(second.subscribed) == sorted([_PANEL_FILTER, _CONSUMER_TOPIC])
 
 
 @pytest.mark.asyncio
 async def test_subscribe_before_connect_is_sent_by_the_connack() -> None:
     """In 3.8.0 this was dropped: with no paho client yet there was nothing to send it on, and nothing kept it."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         bridge.subscribe(_CONSUMER_TOPIC)
@@ -1157,19 +1204,19 @@ async def test_subscribe_before_connect_is_sent_by_the_connack() -> None:
 @pytest.mark.asyncio
 async def test_replacing_the_set_never_drops_what_subscribe_added() -> None:
     """A parser swap replaces its own topics; a consumer's are not its to drop, even one both held."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         [first] = broker.sessions
         bridge.subscribe(_CONSUMER_TOPIC)
-        bridge.subscribe(_FLAT_FILTER)
+        bridge.subscribe(_PANEL_FILTER)
 
         bridge.set_subscriptions([_PARENT_CHILD_FILTER])
 
         assert first.unsubscribed == []
-        assert sorted(first.filters) == sorted([_FLAT_FILTER, _CONSUMER_TOPIC, _PARENT_CHILD_FILTER])
+        assert sorted(first.filters) == sorted([_PANEL_FILTER, _CONSUMER_TOPIC, _PARENT_CHILD_FILTER])
 
         bridge.set_subscriptions([])
         assert first.unsubscribed == [_PARENT_CHILD_FILTER], "the set's own topic goes when the set lets it go"
@@ -1177,32 +1224,32 @@ async def test_replacing_the_set_never_drops_what_subscribe_added() -> None:
         second = await _reconnected(broker)
         await bridge.disconnect()
 
-    assert sorted(second.subscribed) == sorted([_FLAT_FILTER, _CONSUMER_TOPIC])
+    assert sorted(second.subscribed) == sorted([_PANEL_FILTER, _CONSUMER_TOPIC])
 
 
 @pytest.mark.asyncio
 async def test_subscribe_honours_its_qos_and_a_topic_is_held_at_the_highest_asked() -> None:
     """3.8.0 passed `qos` to paho. A topic asked for at a higher QoS than it is held at is subscribed again, at that QoS; never lower."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         [first] = broker.sessions
 
         bridge.subscribe(_CONSUMER_TOPIC, qos=1)
-        bridge.subscribe(_FLAT_FILTER, qos=1)
-        bridge.subscribe(_FLAT_FILTER, qos=0)
-        assert first.subscribed == [_FLAT_FILTER, _CONSUMER_TOPIC, _FLAT_FILTER]
-        assert first.qos == {_FLAT_FILTER: 1, _CONSUMER_TOPIC: 1}
+        bridge.subscribe(_PANEL_FILTER, qos=1)
+        bridge.subscribe(_PANEL_FILTER, qos=0)
+        assert first.subscribed == [_PANEL_FILTER, _CONSUMER_TOPIC, _PANEL_FILTER]
+        assert first.qos == {_PANEL_FILTER: 1, _CONSUMER_TOPIC: 1}
 
-        bridge.set_subscriptions([_FLAT_FILTER])
-        assert first.qos[_FLAT_FILTER] == 1, "a new consumer of the set does not lower what another asked for"
+        bridge.set_subscriptions([_PANEL_FILTER])
+        assert first.qos[_PANEL_FILTER] == 1, "a new consumer of the set does not lower what another asked for"
 
         second = await _reconnected(broker)
         await bridge.disconnect()
 
-    assert second.qos == {_FLAT_FILTER: 1, _CONSUMER_TOPIC: 1}
+    assert second.qos == {_PANEL_FILTER: 1, _CONSUMER_TOPIC: 1}
 
 
 @pytest.mark.parametrize(
@@ -1217,7 +1264,7 @@ async def test_subscribe_honours_its_qos_and_a_topic_is_held_at_the_highest_aske
 )
 @pytest.mark.asyncio
 async def test_subscribe_refuses_what_mqtt_would_where_it_is_called(topic: str, qos: int) -> None:
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
 
@@ -1251,10 +1298,10 @@ async def test_the_bridge_notices_a_disconnect_during_its_blocking_connect() -> 
     to a client the bridge has let go of, so it changes nothing: the bridge is
     not connected again by it and the session is not subscribed.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         gate = threading.Event()
         broker.connect_gate = gate
 
@@ -1270,7 +1317,7 @@ async def test_the_bridge_notices_a_disconnect_during_its_blocking_connect() -> 
 @pytest.mark.asyncio
 async def test_the_bridge_ends_its_connack_wait_on_disconnect() -> None:
     """Rather than waiting out MQTT_CONNECT_TIMEOUT_S for a CONNACK nobody will read."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         broker.holding_connacks = True
@@ -1292,7 +1339,7 @@ async def test_the_bridge_builds_no_client_after_a_disconnect_during_its_ca_fetc
         await fetched.wait()
         return "PEM"
 
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with (
         patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client),
         patch("span_panel_api.mqtt.connection.download_ca_cert", side_effect=ca_once_released),
@@ -1349,33 +1396,33 @@ async def _rebuilt(broker: _Broker) -> _Session:
 @pytest.mark.asyncio
 async def test_after_a_rebuild_the_bridge_acts_through_the_client_it_rebuilt() -> None:
     """A subscription made on the rebuilt session reaches that session, not the client it replaced."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         rebuilt = await _rebuilt(broker)
 
         bridge.subscribe(_CONSUMER_TOPIC)
         await bridge.disconnect()
 
-    assert rebuilt.subscribed == [_FLAT_FILTER, _CONSUMER_TOPIC]
+    assert rebuilt.subscribed == [_PANEL_FILTER, _CONSUMER_TOPIC]
 
 
 @pytest.mark.asyncio
 async def test_a_rebuilt_clients_own_drop_is_noticed_and_reconnected() -> None:
     """Ignoring a let-go client's disconnect must not mean ignoring the live one's: that would leave readings stale with no error."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         await _rebuilt(broker)
 
         reconnected = await _reconnected(broker)
         await bridge.disconnect()
 
-    assert reconnected.subscribed == [_FLAT_FILTER]
+    assert reconnected.subscribed == [_PANEL_FILTER]
 
 
 @contextlib.contextmanager
@@ -1399,10 +1446,10 @@ async def test_disconnect_during_a_blocking_reconnect_waits_for_the_thread_then_
     was inside reconnect() on the same client, with paho's locks removed, and
     the socket that reconnect() went on to open was never closed.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         gate = threading.Event()
         broker.reconnect_gate = gate
@@ -1424,10 +1471,10 @@ async def test_disconnect_during_a_blocking_reconnect_waits_for_the_thread_then_
 @pytest.mark.asyncio
 async def test_disconnect_during_a_rebuilds_blocking_connect_waits_for_the_thread_then_closes_its_socket() -> None:
     """The rebuild path, where nothing closed the new client's socket at all once disconnect() had let it go."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         gate = threading.Event()
         broker.connecting.clear()
@@ -1446,7 +1493,7 @@ async def test_disconnect_during_a_rebuilds_blocking_connect_waits_for_the_threa
     assert len(broker.clients) == 2, "precondition: the rebuild built a client"
     assert broker.calls_while_held == []
     assert [session.open for session in broker.sessions] == [False, False]
-    assert all(session.subscribed == [_FLAT_FILTER] for session in broker.sessions[:1])
+    assert all(session.subscribed == [_PANEL_FILTER] for session in broker.sessions[:1])
     assert broker.sessions[1].subscribed == []
     assert not bridge.is_connected()
     assert errors == []
@@ -1455,7 +1502,7 @@ async def test_disconnect_during_a_rebuilds_blocking_connect_waits_for_the_threa
 @pytest.mark.asyncio
 async def test_a_blocking_reconnect_that_fails_after_disconnect_is_not_reported_as_unretrieved() -> None:
     """Its caller was cancelled, so nothing awaits the failure; the bridge takes it, rather than the loop reporting it on collection."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
         await bridge.connect()
@@ -1488,10 +1535,10 @@ async def test_a_reconnect_replacing_a_socket_still_awaiting_its_connack_leaves_
     """
     # Long enough between attempts to gate the second one before it starts.
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         await bridge.connect()
         broker.holding_connacks = True
         broker.clients[-1].drop()
@@ -1519,7 +1566,7 @@ async def test_a_reconnect_replacing_a_socket_still_awaiting_its_connack_leaves_
     assert broker.calls_while_held == [], "the loop called into a client the executor thread was inside"
     assert awaiting is replaced and not replaced.open
     assert replaced.subscribed == []
-    assert live.subscribed == [_FLAT_FILTER]
+    assert live.subscribed == [_PANEL_FILTER]
 
 
 @pytest.mark.asyncio
@@ -1529,7 +1576,7 @@ async def test_a_blocking_call_the_executor_refuses_leaves_the_client_to_the_loo
     Held regardless, it would be marked as inside a call that never ran, and
     disconnect() would leave it alone for a hand-back that never comes.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     loop = asyncio.get_running_loop()
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
@@ -1551,7 +1598,7 @@ async def test_the_loop_stops_reading_a_clients_socket_while_a_thread_is_inside_
 ) -> None:
     """Data on the socket a reconnect is about to replace must not have the loop read the client meanwhile."""
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
@@ -1581,7 +1628,7 @@ async def test_the_loop_stops_reading_a_clients_socket_while_a_thread_is_inside_
 @pytest.mark.asyncio
 async def test_the_loop_reads_the_socket_a_blocking_connect_opened() -> None:
     """The socket the executor opened is registered on the loop once the call returns, or no CONNACK is ever read."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
@@ -1605,10 +1652,10 @@ async def test_a_let_go_clients_socket_closing_late_leaves_the_bridges_next_conn
     misc timer the new socket had started, leaving that session without
     keepalives.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
-        bridge.set_subscriptions([_FLAT_FILTER])
+        bridge.set_subscriptions([_PANEL_FILTER])
         gate = threading.Event()
         broker.connect_gate = gate
         broker.holding_closes = True
@@ -1628,7 +1675,7 @@ async def test_a_let_go_clients_socket_closing_late_leaves_the_bridges_next_conn
         await _until(lambda: broker.pending == 0, "the live client's DISCONNECT write")
 
     assert [session.open for session in broker.sessions] == [False, False]
-    assert broker.sessions[1].subscribed == [_FLAT_FILTER]
+    assert broker.sessions[1].subscribed == [_PANEL_FILTER]
 
 
 @pytest.mark.asyncio
@@ -1638,7 +1685,7 @@ async def test_a_bridges_own_disconnect_tells_its_user_once() -> None:
     paho's own report of that disconnect now comes from a client the bridge has
     let go of, and is ignored, so the bridge says it itself.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     edges: list[bool] = []
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
@@ -1669,7 +1716,7 @@ async def test_closing_the_client_does_not_tell_its_consumers_the_panel_was_lost
 @pytest.mark.asyncio
 async def test_a_topic_subscribed_between_connect_and_connack_is_sent_once_by_the_connack() -> None:
     """As for `set_subscriptions`: paho would send it on the socket awaiting its CONNACK, and the CONNACK would send it again."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         broker.holding_connacks = True
@@ -1694,7 +1741,7 @@ async def test_cancelling_connect_during_the_wait_for_ready_ends_that_wait() -> 
     def ready_waits() -> list[asyncio.Task[object]]:
         return [task for task in asyncio.all_tasks() if task.get_name() == "span_mqtt_wait_ready" and not task.done()]
 
-    async with _serving(never_ready, flat_schema()) as panel:
+    async with _serving(never_ready, parent_child_schema()) as panel:
         connecting = asyncio.create_task(panel.client.connect())
         await panel.until(lambda: bool(ready_waits()), "connect() to wait for a ready tree")
         [ready] = ready_waits()
@@ -1709,7 +1756,7 @@ async def test_cancelling_connect_during_the_wait_for_ready_ends_that_wait() -> 
 @pytest.mark.asyncio
 async def test_a_rebuild_whose_connect_fails_closes_what_that_connect_opened() -> None:
     """The loop goes on with the old client; the new one, whose socket the failed connect left open, is closed."""
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         await bridge.connect()
@@ -1758,7 +1805,7 @@ async def test_a_hand_back_never_unwatches_a_descriptor_someone_else_took_meanwh
     """
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     heard: list[bytes] = []
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
@@ -1797,7 +1844,7 @@ async def test_a_hand_back_never_unwatches_a_descriptor_someone_else_took_meanwh
 async def test_a_blocking_reconnect_that_never_closes_its_socket_leaves_it_watched(monkeypatch: pytest.MonkeyPatch) -> None:
     """paho refuses a bad host before closing the socket it holds; the hand-back gives the loop that socket back."""
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
@@ -1826,7 +1873,7 @@ async def test_a_reconnect_the_executor_refuses_gives_the_loop_its_socket_back(m
     """The loop stopped watching the client's open socket to hand it to a thread; refused, the call never ran, so it is watched again."""
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     real_run_in_executor = loop.run_in_executor
     refusals: list[int] = []
@@ -1860,7 +1907,7 @@ async def test_a_reconnect_the_executor_refuses_gives_the_loop_its_socket_back(m
 async def test_a_socket_paho_closes_on_the_loop_is_no_longer_watched() -> None:
     """A dropped connection's socket leaves no watcher behind for whatever takes its number next."""
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
@@ -1893,7 +1940,7 @@ async def test_a_bridge_reused_after_an_abandoned_connect_keeps_its_live_session
     it stopped, and a handle left set read as a timer still running, so the next
     socket started none and the broker dropped the session for its keepalive.
     """
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         gate = threading.Event()
@@ -1920,7 +1967,7 @@ async def test_a_failed_rebuild_leaves_the_old_client_its_keepalive_once_it_reco
     for the old client while it had no socket and stopped.
     """
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 1.3)
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         await bridge.connect()
@@ -1941,7 +1988,7 @@ async def test_a_failed_rebuild_leaves_the_old_client_its_keepalive_once_it_reco
 async def test_a_socket_close_whose_unwatching_raises_still_reports_the_disconnect() -> None:
     """paho reports the disconnect only after the socket-close callback returns; a removal that raised must not stop it."""
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     real_remove_reader = loop.remove_reader
     raised: list[int] = []
@@ -1978,7 +2025,7 @@ async def test_reconnects_that_replace_real_sockets_leave_the_bridge_reconnectin
     """
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
     caplog.set_level(logging.WARNING, logger="span_panel_api.mqtt.connection")
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client), _unobserved_loop_errors() as errors:
         bridge = _bridge()
@@ -2010,7 +2057,7 @@ async def test_keepalive_survives_a_reconnect_that_replaced_a_socket_awaiting_it
     left running, and the new session would get no keepalives.
     """
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         await bridge.connect()
@@ -2034,7 +2081,7 @@ async def test_an_idle_connected_socket_is_not_watched_for_writing() -> None:
     turn: an idle connection spinning a core.
     """
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
@@ -2065,7 +2112,7 @@ async def test_the_misc_timer_does_not_tick_through_an_outage(
     """
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 30.0)
     caplog.set_level(logging.WARNING, logger="span_panel_api.mqtt.connection")
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     with patch("span_panel_api.mqtt.connection.AsyncMQTTClient", broker.client):
         bridge = _bridge()
         await bridge.connect()
@@ -2100,7 +2147,7 @@ async def test_a_hand_back_whose_rearm_raises_still_answers_the_reconnect_loop(
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
     caplog.set_level(logging.WARNING, logger="span_panel_api.mqtt.connection")
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     real_add_reader = loop.add_reader
     refusal = RuntimeError("File descriptor is used by transport")
@@ -2155,7 +2202,7 @@ async def test_a_hand_back_whose_replay_raises_is_a_failed_attempt_to_the_reconn
     monkeypatch.setattr("span_panel_api.mqtt.connection.MQTT_RECONNECT_MIN_DELAY_S", 0.3)
     caplog.set_level(logging.WARNING, logger="span_panel_api.mqtt.connection")
     loop = asyncio.get_running_loop()
-    broker = _Broker(loop, _FLAT_TREE)
+    broker = _Broker(loop, _TREE)
     broker.real_sockets = True
     real_add_reader = loop.add_reader
     refusal = RuntimeError("File descriptor is used by transport")
@@ -2201,7 +2248,7 @@ async def test_a_let_go_client_whose_disconnect_raises_is_reported(
     open.
     """
     caplog.set_level(logging.WARNING, logger="span_panel_api.mqtt.connection")
-    broker = _Broker(asyncio.get_running_loop(), _FLAT_TREE)
+    broker = _Broker(asyncio.get_running_loop(), _TREE)
     refusal = OSError(9, "Bad file descriptor")
 
     def disconnect_refusing() -> MQTTErrorCode:

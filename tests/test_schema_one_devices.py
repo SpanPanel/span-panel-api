@@ -187,7 +187,7 @@ def test_battery_identity_is_read_straight_through_without_a_swap() -> None:
 
     Flat is the inconsistent side, not v1.0: it puts the SKU in `model` on the BESS and
     in `part-number` on the EVSE, for the same concept. v1.0 normalises all three. So the
-    snapshot adopts v1.0's names and `schema_0` translates flat into them -- which also
+    snapshot adopts v1.0's names and the flat adapter translated flat into them -- which also
     moves the change off the firmware migration, where a user meets it unplanned, and
     onto a library release we schedule.
     """

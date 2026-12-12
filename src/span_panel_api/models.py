@@ -589,6 +589,17 @@ class SpanEvseSnapshot:
     cases.
     """
 
+    device_id: str | None = None
+    """The charger's id on the wire, the v1.0 device id. v1.0 only.
+
+    For addressing and diagnostics, never for identity: see `node_id`, the
+    charger's key in `SpanPanelSnapshot.evse`, which is its serial where it
+    publishes one and this id otherwise. Carried so a consumer holding a charger
+    under one of those keys can recognise it under the other, should the serial
+    arrive or vanish after the charger was first seen. `None` only on a snapshot
+    built by hand.
+    """
+
     @property
     def effective_charge_current_limit_a(self) -> int | None:
         """The charge-current limit in force, in amps: the user's, else the ceiling.

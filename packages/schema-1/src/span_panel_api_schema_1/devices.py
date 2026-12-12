@@ -454,6 +454,7 @@ def build_evse(
     minimum, maximum = _limit_bounds(limit)
     return SpanEvseSnapshot(
         node_id=node_id,
+        device_id=evse.device_id,
         feed_circuit_id=feeds.get(evse.device_id, ""),
         connected=_connected(feed_statuses.get(evse.device_id)),
         status=text(evse, NODE_STATUS, PROP_STATUS, UNKNOWN),

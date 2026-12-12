@@ -165,8 +165,8 @@ All panel state is represented as immutable, frozen dataclasses:
   number of units the connection naming it declares, its wire `device_id` and its `node_id`, which is its key in `batteries`. `SpanPanelSnapshot.battery` is the lone battery, or describes several together.
 - **`SpanPVSnapshot`**: one PV inverter. Link health, vendor / `model` / serial / version, nameplate capacity (the array's DC size), feeding circuit, relative position, the number of units the connection naming it declares, its wire `device_id` and its
   `node_id`, which is its key in `pv_inverters`. `SpanPanelSnapshot.pv` is the lone inverter, or describes several together.
-- **`SpanEvseSnapshot`**: one EV charger. `node_id`, feeding circuit, status, lock state, advertised current, link health, vendor / `model` / `part_number` / serial / version, charge-current limit, ceiling, pending target and settability, the effective
-  limit it applies, the range it declares for that limit, and where its connector lock is commanded with the values it accepts.
+- **`SpanEvseSnapshot`**: one EV charger. `node_id`, which is its key in `evse`, its wire `device_id`, feeding circuit, status, lock state, advertised current, link health, vendor / `model` / `part_number` / serial / version, charge-current limit, ceiling,
+  pending target and settability, the effective limit it applies, the range it declares for that limit, and where its connector lock is commanded with the values it accepts.
 - **`SpanMidSnapshot`**: the Microgrid Interconnect Device. `node_id`, islanding state, grid state, grid-forming entity and its device name, vendor / `model` / serial / software and hardware version.
 - **`SpanPcsSnapshot`**: the Power Control System. Enabled and active, the enforced import limit and its binding constraint, and each import constraint's limit, enablement and active state (feed, operator, off-grid, requested).
 - **`AdoptedDevice`**: a device type this library models nothing for, carried whole. Identity (id, type, name, vendor, model, serial, versions), its declared parent, whether a peer proxies it, and its readings.

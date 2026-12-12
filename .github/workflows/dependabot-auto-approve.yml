@@ -11,7 +11,12 @@ permissions:
 jobs:
   auto-approve:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    # The PR's author, not `github.actor`: the actor is whoever triggered this
+    # run, which is not who opened the PR and can be made to read as the bot.
+    # The repository check keeps the job out of forks, and
+    # `dependabot/fetch-metadata` below also verifies the PR and its commits
+    # are Dependabot's before any step acts on them.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'SpanPanel/span-panel-api'
     steps:
       - name: Dependabot metadata
         id: metadata

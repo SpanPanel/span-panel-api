@@ -12,7 +12,9 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
+import importlib.metadata
 from importlib.metadata import PackageNotFoundError, version
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -23,6 +25,7 @@ from ebus_sdk.homie import DiscoveredDevice
 import pytest
 
 from span_panel_api.models import MaskedTree, MaskedTreeDevice, SpanPanelSnapshot
+from span_panel_api.mqtt.client import SpanMqttClient
 from span_panel_api.protocol import TreeExportingAdapter
 from span_panel_api_schema_1 import SchemaOneAdapter, adapter as schema_one_adapter
 from span_panel_api_schema_1.tree_export import export_masked_tree, natural_key, placeholder_ids
@@ -2186,16 +2189,50 @@ def test_the_adapter_names_its_distribution_and_a_complete_tree() -> None:
     }
 
 
+def test_an_export_reads_no_distribution_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exporting a connected panel's tree reads no distribution metadata, and still names the installed version.
+
+    `SpanMqttClient.masked_tree` is synchronous, so a consumer calls it on its
+    event loop, as Home Assistant's diagnostics do. `version()` lists `sys.path`
+    and opens the dist-info there, which Home Assistant reports as blocking calls.
+    """
+    adapter = capture_adapter(CAPTURES[0])
+    installed = f"span-panel-api-schema-1 {version('span-panel-api-schema-1')}"
+    read: list[str] = []
+
+    def recorded(distribution: str) -> str:
+        read.append(distribution)
+        return "read on export"
+
+    monkeypatch.setattr(schema_one_adapter, "version", recorded)
+    client = SpanMqttClient.__new__(SpanMqttClient)
+    client._adapter = adapter
+    export = client.masked_tree()
+
+    assert read == []
+    assert export is not None
+    assert export["metadata"]["producer"] == installed
+
+
 def test_the_producer_is_unknown_where_the_distribution_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without its dist-info (a checkout on `sys.path`) the adapter still exports, naming its version `unknown`."""
+    """Without its dist-info (a checkout on `sys.path`) the adapter module still imports, naming its version `unknown`.
+
+    The producer is read once, as the module is imported, so the module is
+    executed afresh with no metadata to find rather than the loaded one asked
+    again. The copy is not registered in `sys.modules`, so nothing else sees it.
+    """
 
     def absent(distribution: str) -> str:
         raise PackageNotFoundError(distribution)
 
-    monkeypatch.setattr(schema_one_adapter, "version", absent)
-    export = capture_adapter(CAPTURES[0]).export_masked_tree()
-    assert export is not None
-    assert export["metadata"]["producer"] == "span-panel-api-schema-1 unknown"
+    monkeypatch.setattr(importlib.metadata, "version", absent)
+    spec = importlib.util.find_spec(schema_one_adapter.__name__)
+    assert spec is not None
+    assert spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    producer: object = vars(fresh)["_PRODUCER"]
+    assert producer == "span-panel-api-schema-1 unknown"
 
 
 @every_tree

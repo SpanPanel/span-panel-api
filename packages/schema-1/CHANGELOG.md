@@ -9,6 +9,14 @@ number. A release here means this parser changed, never that the panel did.
 
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the last public release, never against the beta before it.
 
+## [1.7.1]
+
+Requires `span-panel-api` **3.11.0 or newer**, as 1.7.0 does.
+
+### Fixed
+
+- **`export_masked_tree()` reads no distribution metadata**, so downloading a panel's diagnostics in Home Assistant no longer logs blocking calls in its event loop.
+
 ## [1.7.0]
 
 Requires `span-panel-api` **3.11.0 or newer**, whose `schema-1` extra requires this release in turn.

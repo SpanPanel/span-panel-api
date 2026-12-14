@@ -71,8 +71,10 @@ _DISTRIBUTION: Final = "span-panel-api-schema-1"
 def _producer() -> str:
     """The distribution and version that wrote an export, or ``unknown`` where this code runs without its dist-info.
 
-    A checkout put on ``sys.path`` has no installed metadata, and an export must
-    not fail for the lack of a version string.
+    A checkout put on ``sys.path`` has no installed metadata. This runs as the
+    module is imported (see `_PRODUCER`), and importing the adapter must not fail
+    for the lack of a version string: `resolve_adapter` rejects a package that
+    raises on import, and the panel would not connect.
     """
     try:
         return f"{_DISTRIBUTION} {version(_DISTRIBUTION)}"

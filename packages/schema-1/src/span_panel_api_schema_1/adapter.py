@@ -71,13 +71,29 @@ _DISTRIBUTION: Final = "span-panel-api-schema-1"
 def _producer() -> str:
     """The distribution and version that wrote an export, or ``unknown`` where this code runs without its dist-info.
 
-    A checkout put on ``sys.path`` has no installed metadata, and an export must
-    not fail for the lack of a version string.
+    A checkout put on ``sys.path`` has no installed metadata. This runs as the
+    module is imported (see `_PRODUCER`), and importing the adapter must not fail
+    for the lack of a version string: `resolve_adapter` rejects a package that
+    raises on import, and the panel would not connect.
     """
     try:
         return f"{_DISTRIBUTION} {version(_DISTRIBUTION)}"
     except PackageNotFoundError:
         return f"{_DISTRIBUTION} unknown"
+
+
+_PRODUCER: Final = _producer()
+"""The producer every export names, read once, as this module is imported.
+
+`version()` is file I/O: it lists `sys.path` and opens the dist-info. An export
+runs on the consumer's event loop, which must not do that work, and Home
+Assistant reports it there as three blocking calls. Importing this module is
+file I/O already, and every path by which the library imports it is off the
+loop: `resolve_adapter` imports this package through its entry point, and both
+`create_span_client` and `SpanMqttClient._preload_adapter` run it in a thread. A
+consumer that injects its own `adapter_factory` imported this package to name the
+class, so the read is part of that import.
+"""
 
 
 FEED_GRACE_S: Final = 2.0
@@ -781,7 +797,7 @@ class SchemaOneAdapter:
         return export_masked_tree(
             root,
             self._children(),
-            producer=_producer(),
+            producer=_PRODUCER,
             tree_complete=self._controller.is_tree_complete(self._serial_number),
         )
 

@@ -32,14 +32,15 @@ The bootstrap and the adapters do not share a version, and this is deliberate ra
 
 So `span-panel-api 3.0.0` and `span-panel-api-schema-1 1.0.0` are unrelated numbers, and either can move without the other.
 
-Adapters declare a floor on the bootstrap (`span-panel-api>=3.0.0,<4.0`). That dependency is why the versions committed in the manifests are load-bearing: they participate in resolution, so they are not placeholders that a release process may overwrite.
+Each adapter declares a floor on the bootstrap in its manifest, in the form `span-panel-api>=X.Y.Z,<4.0`. That dependency is why the versions committed in the manifests are load-bearing: they participate in resolution, so they are not placeholders that a
+release process may overwrite.
 
 A released version's floors name **stable** versions on purpose. A specifier that names a prerelease is pip's own signal that prereleases are acceptable for that requirement, so a floor left pointing at a beta would leave a released install willing to
 resolve a future beta of its sibling without anyone asking for one. A beta is the one exception; see [Pre-releases](#pre-releases).
 
 ## How a tag selects a distribution
 
-`.github/workflows/release.yml` runs on `release: published` and derives everything from the tag name. There is no lookup table — the manifest path is computed by convention:
+`.github/workflows/release.yml` runs on `release: published`, or by hand (see [If no run starts](#if-no-run-starts)), and derives everything from the tag name. There is no lookup table — the manifest path is computed by convention:
 
 | Tag               | Distribution published    | Manifest read                      |
 | ----------------- | ------------------------- | ---------------------------------- |
@@ -87,12 +88,13 @@ A mismatch is a hard failure with both numbers in the message, so the common mis
    So the heading names the public version even while the manifest carries a beta's number: a beta's bump changes the manifests and the lockfile, never a changelog heading. A version withdrawn from PyPI keeps a one-line `## [X.Y.Z] [YANKED]` entry naming
    the version that replaces it, and its surviving changes move into that version's entry, still described against the last public release.
 
-2. **Merge to `develop`** (or `main`, once this work is no longer prototype) and let CI go green.
+2. **Merge to `main`** and let CI go green.
 3. **Create a GitHub Release:**
    - **Tag** — `vX.Y.Z` or `schema-N-vX.Y.Z`, per the table above.
-   - **Target** — the branch holding the bump. This defaults to the repository's default branch, which is the easiest thing to get wrong; a tag cut from the wrong branch builds the wrong version and fails the verification step.
+   - **Target** — the branch holding the bump: `main`, unless the release comes from a `prerelease/*` branch. A tag cut from the wrong branch builds the wrong version and fails the verification step.
    - **Set as a pre-release** — tick this for any `aN` / `bN` / `rcN` version.
-4. **Watch the run.** `gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')"`
+4. **Approve the deployment.** The `release` environment requires the maintainer's approval, so the run waits, with nothing checked or built yet, until it is approved from the run's page ("Review deployments").
+5. **Watch the run.** `gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId -q '.[0].databaseId')"`
 
 The job prints exactly what it resolved, which is the first thing to read if something looks wrong:
 
@@ -100,6 +102,16 @@ The job prints exactly what it resolved, which is the first thing to read if som
 Tag 'schema-1-v1.0.0b1' releases span-panel-api-schema-1 1.0.0b1 from packages/schema-1/pyproject.toml
 Version 1.0.0b1 confirmed.
 ```
+
+### If no run starts
+
+The workflow starts from GitHub's `release: published` event, and a dropped event is silent: the release and its tag exist, but no run appears. Start it by hand with the tag as the ref:
+
+```bash
+gh workflow run release.yml --ref schema-1-v1.0.0b1
+```
+
+Give a tag, never a branch. A branch name carries no distribution or version, so the job fails at the first check.
 
 ## Releasing every distribution
 
@@ -156,7 +168,7 @@ sibling that could be uploaded by accident.
 
 ## What the workflow checks
 
-In order, all before anything is uploaded:
+The job starts once the deployment is approved, then runs these in order, all before anything is uploaded:
 
 1. **Tag names a known distribution** — otherwise fail, naming both accepted forms.
 2. **The derived manifest exists** — catches a `schema-N` tag with no matching directory.
@@ -172,7 +184,10 @@ In order, all before anything is uploaded:
 | `ships no py.typed marker`                  | The new package is missing the marker file.                                                                     |
 | OIDC / trusted publishing rejection         | The PyPI publisher for that project is missing or does not match. Nothing was uploaded; fix and re-run the job. |
 
-A failed release is safe. Every check runs before upload, so a failure means nothing reached PyPI and the same tag can be re-run once the cause is fixed.
+A failed release is safe. Every check runs before upload, so a failure means nothing reached PyPI.
+
+How to retry depends on the cause, because a re-run builds the tag's own commit again. A fault outside the repository, such as a missing PyPI publisher, needs only the job re-run once it is fixed. A missing bump or a tag on the wrong commit needs the tag
+recreated: delete the release and its tag (`gh release delete <tag> --cleanup-tag`), then publish the release again from the right commit.
 
 ## Verifying a release
 

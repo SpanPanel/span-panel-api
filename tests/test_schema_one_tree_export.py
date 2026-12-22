@@ -395,6 +395,24 @@ _SEEDED_BY_PROPERTY: Mapping[str, tuple[str, str]] = {
 """A seeded value and datatype for every property id masked on any node."""
 
 
+_SPAN_ASSIGNED = ("Commissioned PV System", "Commissioned Backup System")
+
+
+def _circuit_labels(topics: RetainedTopicTree, ids: Mapping[str, str]) -> dict[str, str]:
+    """The name each circuit is exported under: its breaker spaces, numbered in placeholder order where several share them."""
+    by_label: dict[str, list[str]] = {}
+    circuits = [device_id for device_id in topics if _type_of(topics[device_id]) == _TYPE_CIRCUIT]
+    for device_id in sorted(circuits, key=lambda circuit: natural_key(ids[circuit])):
+        spaces = sorted(int(space) for space in re.findall(r"[0-9]+", topics[device_id].get(_SPACES, "")))
+        label = f"Circuit {'-'.join(str(space) for space in spaces)}" if spaces else "Circuit without a space"
+        by_label.setdefault(label, []).append(device_id)
+    return {
+        device_id: label if len(sharing) == 1 else f"{label} ({number})"
+        for label, sharing in by_label.items()
+        for number, device_id in enumerate(sharing, start=1)
+    }
+
+
 def _label(name: object, ids: Mapping[str, str]) -> object:
     """A description `name` as exported: one that is a device id is that device's placeholder, any other as published.
 
@@ -412,12 +430,15 @@ def _assert_masked(
     root_id: str,
     ids: Mapping[str, str],
     missing: dict[str, str],
+    names: Mapping[str, str],
 ) -> None:
     """The exported value is the published one with the design's masks applied, and nothing else changed."""
     if published == "":
         assert exported == ""
     elif owner == root_id and topic == _NAME:
         assert exported == _MASKED_PANEL
+    elif owner in names and topic == _NAME:
+        assert exported == (published if published in _SPAN_ASSIGNED else names[owner])
     elif _property_id(topic) == _SERIAL_ID:
         assert exported == ids[owner].upper()
     elif _property_id(topic) in _MASKS_BY_PROPERTY:
@@ -492,6 +513,7 @@ def test_nothing_is_lost(case: Case) -> None:
     assert export["undescribed_devices"] == {}
     assert set(export["devices"]) == {ids[device_id] for device_id in case.topics}
     missing: dict[str, str] = {}
+    names = _circuit_labels(case.topics, ids)
     for device_id, topics in case.topics.items():
         entry = export["devices"][ids[device_id]]
         declared = _declared(_description_of(topics))
@@ -500,7 +522,9 @@ def test_nothing_is_lost(case: Case) -> None:
         exported = _valued(entry)
         assert exported.keys() == published.keys(), device_id
         for topic, value in published.items():
-            _assert_masked(topic, value, exported[topic], owner=device_id, root_id=case.root_id, ids=ids, missing=missing)
+            _assert_masked(
+                topic, value, exported[topic], owner=device_id, root_id=case.root_id, ids=ids, missing=missing, names=names
+            )
         assert set(entry["numeric_properties"]) == {topic for topic in published if declared.get(topic) in _NUMERIC}
         assert set(entry["undeclared_properties"]) == published.keys() - declared.keys()
         assert entry["targets"] == {}
@@ -511,6 +535,7 @@ def test_nothing_is_lost(case: Case) -> None:
 @every_tree
 def test_descriptions_are_published_with_their_references_mapped(case: Case) -> None:
     export, ids = _exported(case.topics, case.root_id)
+    names = _circuit_labels(case.topics, ids)
     for device_id, topics in case.topics.items():
         expected = _description_of(topics)
         for key in ("parent", "root"):
@@ -521,6 +546,8 @@ def test_descriptions_are_published_with_their_references_mapped(case: Case) -> 
             expected["children"] = [ids[str(child)] for child in children]
         if device_id == case.root_id and "name" in expected:
             expected["name"] = _MASKED_PANEL
+        elif device_id in names and "name" in expected:
+            expected["name"] = names[device_id]
         elif "name" in expected:
             expected["name"] = _label(expected["name"], ids)
         assert export["devices"][ids[device_id]]["description"] == expected, device_id
@@ -762,12 +789,11 @@ def test_kept_values_are_published(case: Case) -> None:
     label = export["devices"][ids[labelled]]
     assert _valued(label)[_NAME] == _SEEDED_LABEL
     assert label["description"]["name"] == _label(_description_of(topics[labelled])["name"], ids)
-    circuits = _declaring(topics, _NAME, _TYPE_CIRCUIT)
+    circuits = _declaring(topics, _SPACES, _TYPE_CIRCUIT)
     assert circuits
     for circuit in circuits:
         entry = export["devices"][ids[circuit]]
-        assert _valued(entry)[_NAME] == topics[circuit][_NAME]
-        assert entry["description"]["name"] == _label(_description_of(topics[circuit])["name"], ids)
+        assert _valued(entry)[_SPACES] == topics[circuit][_SPACES]
 
 
 def _identity_free(snapshot: SpanPanelSnapshot) -> dict[str, object]:
@@ -775,7 +801,7 @@ def _identity_free(snapshot: SpanPanelSnapshot) -> dict[str, object]:
     return {
         "circuit count": len(snapshot.circuits),
         "circuits": Counter(
-            (circuit.name, tuple(circuit.tabs), circuit.instant_power_w, circuit.relay_state, circuit.priority)
+            (tuple(circuit.tabs), circuit.instant_power_w, circuit.relay_state, circuit.priority)
             for circuit in snapshot.circuits.values()
         ),
         "battery.present": snapshot.battery.present,
@@ -823,7 +849,16 @@ def test_partial_tree_exports(case: Case) -> None:
     assert entry["values"].keys() == published.keys()
     missing: dict[str, str] = {}
     for topic, value in published.items():
-        _assert_masked(topic, value, entry["values"][topic], owner=withheld, root_id=case.root_id, ids=ids, missing=missing)
+        _assert_masked(
+            topic,
+            value,
+            entry["values"][topic],
+            owner=withheld,
+            root_id=case.root_id,
+            ids=ids,
+            missing=missing,
+            names={withheld: "Masked Device"},
+        )
     assert entry["targets"] == {}
     assert "state" not in entry
 
@@ -973,6 +1008,79 @@ def test_no_planted_identifier_survives(case: Case) -> None:
     assert [value for value in sorted(reidentified.planted) if value.casefold() in text] == []
 
 
+def _with_owner_names(topics: RetainedTopicTree) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """The tree with every circuit named by its owner, in its value, its target and its description, and the names."""
+    named = _copy(topics)
+    names: list[str] = []
+    circuits = [device_id for device_id in sorted(named, key=natural_key) if _type_of(named[device_id]) == _TYPE_CIRCUIT]
+    for number, device_id in enumerate(circuits):
+        planted = [f"Emma{number:03d}{where} Bedroom" for where in ("value", "target", "description")]
+        named[device_id][_NAME], named[device_id][f"{_NAME}/$target"], description_name = planted
+        description = _description_of(named[device_id])
+        description["name"] = description_name
+        named[device_id]["$description"] = json.dumps(description)
+        names.extend(planted)
+    return named, names
+
+
+@every_tree
+def test_no_circuit_name_survives(case: Case) -> None:
+    """A circuit's name is its owner's text: the export says which spaces it occupies instead, everywhere it names it."""
+    topics, planted = _with_owner_names(case.topics)
+    assert planted
+    export, ids = _exported(topics, case.root_id)
+    assert "emma" not in json.dumps(export).casefold()
+    labels = _circuit_labels(topics, ids)
+    assert len(set(labels.values())) == len(labels)
+    for device_id, label in labels.items():
+        entry = export["devices"][ids[device_id]]
+        assert (_valued(entry)[_NAME], entry["targets"][_NAME], entry["description"]["name"]) == (label, label, label)
+
+
+@every_tree
+def test_an_undescribed_circuits_name_is_masked(case: Case) -> None:
+    """Nothing says an undescribed device is a circuit, so its name is masked whatever it is."""
+    topics, _ = _with_owner_names(case.topics)
+    withheld = _declaring(topics, _SPACES, _TYPE_CIRCUIT)[0]
+    export = _export(replay(topics, case.root_id, withhold_description_of=withheld), case.root_id, tree_complete=False)
+    (entry,) = export["undescribed_devices"].values()
+    assert entry["values"][_NAME] == "Masked Device"
+    assert "emma" not in json.dumps(export).casefold()
+
+
+def test_circuits_sharing_a_space_are_told_apart() -> None:
+    topics = _copy(parent_child_tree())
+    first, second, third, fourth = _declaring(topics, _SPACES, _TYPE_CIRCUIT)[:4]
+    topics[first][_SPACES] = topics[second][_SPACES] = "16,14"
+    del topics[third][_SPACES]
+    del topics[fourth][_SPACES]
+    export, ids = _exported(topics, _REFERENCE_ROOT)
+    names = [_valued(export["devices"][ids[circuit]])[_NAME] for circuit in (first, second, third, fourth)]
+    assert names == [
+        "Circuit 14-16 (1)",
+        "Circuit 14-16 (2)",
+        "Circuit without a space (1)",
+        "Circuit without a space (2)",
+    ]
+
+
+@pytest.mark.parametrize("name", _SPAN_ASSIGNED)
+def test_a_name_span_assigns_is_kept(name: str) -> None:
+    topics = _copy(parent_child_tree())
+    circuit = _declaring(topics, _SPACES, _TYPE_CIRCUIT)[0]
+    topics[circuit][_NAME] = name
+    export, ids = _exported(topics, _REFERENCE_ROOT)
+    assert _valued(export["devices"][ids[circuit]])[_NAME] == name
+
+
+def test_an_empty_circuit_name_stays_empty() -> None:
+    topics = _copy(parent_child_tree())
+    circuit = _declaring(topics, _SPACES, _TYPE_CIRCUIT)[0]
+    topics[circuit][_NAME] = ""
+    export, ids = _exported(topics, _REFERENCE_ROOT)
+    assert _valued(export["devices"][ids[circuit]])[_NAME] == ""
+
+
 _TYPE_BESS = "energy.ebus.device.bess"
 _TYPE_EVSE = "energy.ebus.device.evse"
 _NOTE = "vendor/note"
@@ -999,7 +1107,7 @@ def test_the_sweep_catches_what_no_rule_names() -> None:
     topics, root = _reidentified_reference()
     assert topics[root][_SERIAL] == root, "the panel's serial is its id"
     bess, evse = _first_of(topics, _TYPE_BESS), _first_of(topics, _TYPE_EVSE)
-    circuit, named = _declaring(topics, _FEEDS, _TYPE_CIRCUIT)[:2]
+    circuit, named = _declaring(topics, _FEEDS, _TYPE_CIRCUIT)[0], _first_of(topics, _TYPE_LUGS)
     ghost, phantom = f"{root}-ghost", f"{root}-phantom"
     assert not {ghost, phantom} & set(topics)
     topics[root][_NOTE] = topics[bess][_SERIAL]
@@ -1278,7 +1386,7 @@ def test_a_dangling_id_reads_the_same_everywhere() -> None:
     becomes an undescribed device rather than a dangling one.
     """
     topics, root = _reidentified_reference()
-    referring, named = _declaring(topics, _FEEDS, _TYPE_CIRCUIT)[:2]
+    referring, named = _declaring(topics, _FEEDS, _TYPE_CIRCUIT)[0], _first_of(topics, _TYPE_LUGS)
     ghost, absent_child = f"{root}-ghost", f"{root}-absent-child"
     assert not {ghost, absent_child} & set(topics)
     assert all(len(dangling) >= 6 and re.search(r"[0-9]", dangling) for dangling in (ghost, absent_child))

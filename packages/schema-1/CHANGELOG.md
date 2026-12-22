@@ -9,6 +9,15 @@ number. A release here means this parser changed, never that the panel did.
 
 Pre-releases are not listed separately. A beta is a step towards the next public version, so its changes are folded into that version's entry as they land and are described against the last public release, never against the beta before it.
 
+## [1.7.2]
+
+Requires `span-panel-api` **3.11.0 or newer**, as 1.7.1 does.
+
+### Fixed
+
+- **`export_masked_tree()` no longer carries circuit names.** Each is replaced by the breaker spaces the circuit occupies, such as `Circuit 14-16`, except the names SPAN's commissioning assigns. The name of a device that has not described itself is masked
+  too.
+
 ## [1.7.1]
 
 Requires `span-panel-api` **3.11.0 or newer**, as 1.7.0 does.

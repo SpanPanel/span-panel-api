@@ -16,7 +16,9 @@ compare device by device.
 
 Values are masked by their property id on any node: a serial, and the site's
 address, location, postal code and network; the panel's ``info/name``, the
-site's name, is masked too. Every value that names a
+site's name, is masked too. A circuit's name is text its owner typed, so it
+becomes the breaker spaces the circuit occupies, such as ``Circuit 14-16``,
+unless it is one SPAN assigns itself. Every value that names a
 device is passed through the same placeholders, so a reference still resolves;
 one that names no device in the tree becomes ``masked-missing-<n>`` and stays
 visibly dangling.
@@ -37,6 +39,7 @@ cannot rewrite them.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 import json
 import re
@@ -82,7 +85,11 @@ _NUMERIC_DATATYPES: Final = frozenset({"integer", "float"})
 _SERIAL_NUMBER: Final = "serial-number"
 _METER_SERIAL_NUMBER: Final = "utility-meter-serial-number"
 _NAME: Final = "info/name"
+_SPACES: Final = "info/spaces"
 _MASKED_PANEL_NAME: Final = "Masked Panel"
+_MASKED_UNDESCRIBED_NAME: Final = "Masked Device"
+_SPAN_ASSIGNED_NAMES: Final = frozenset({"Commissioned PV System", "Commissioned Backup System"})
+"""Circuit names SPAN's commissioning assigns, kept because they say what the circuit is and nothing about its owner."""
 _SITE_MASKS: Final[Mapping[str, str]] = MappingProxyType(
     {
         _METER_SERIAL_NUMBER: "MASKED-METER",
@@ -104,7 +111,9 @@ specification ties a site property to a node, which is why ``SITE_PROPERTIES``
 (``const.py``) is read the same way. ``time-zone`` and ``country-code`` are masked
 to ``UTC`` and ``ZZ``, valid values a consumer that parses the export still reads.
 The serial number is matched by property id too; the site's name is not, since
-``name`` is every device's label and only the panel's ``info/name`` is masked.
+``name`` is every device's label. The ``info/name`` of the panel and of a circuit
+are masked, and that of a device that has not described itself, which may be
+either; any other device's is kept.
 """
 
 _ID_PROPERTIES: Final = frozenset({"connection/feeds-device-id", "connection/fed-by-device-id"})
@@ -274,6 +283,31 @@ def _circuit_order(device: DiscoveredDevice) -> tuple[int, int, Order]:
     return (0, min(spaces), _order(device.device_id))
 
 
+def circuit_labels(descendants: Sequence[DiscoveredDevice], ids: Mapping[str, str]) -> dict[str, str]:
+    """Every described circuit's device id, mapped to the label its name is masked with.
+
+    The label is the breaker spaces the circuit occupies, ``Circuit 14-16``,
+    which its owner can find on the panel. Circuits that share their spaces, as
+    those on a tandem breaker do, are told apart by a number in placeholder
+    order, ``Circuit 44 (1)``. A circuit that publishes no space is
+    ``Circuit without a space``, numbered the same way where there are several.
+    """
+    labels: dict[str, str] = {}
+    circuits = [
+        device for device in descendants if _is_described(device) and declares_class(device_type(device), TYPE_CIRCUIT)
+    ]
+    for device in sorted(circuits, key=lambda device: natural_key(ids[device.device_id])):
+        spaces = sorted({int(space) for space in _DIGIT_RUNS.findall(_text(device, *_SPACES.split("/")))})
+        labels[device.device_id] = f"Circuit {'-'.join(map(str, spaces))}" if spaces else "Circuit without a space"
+    shared = {label for label, count in Counter(labels.values()).items() if count > 1}
+    numbers: Counter[str] = Counter()
+    for device_id, label in labels.items():
+        if label in shared:
+            numbers[label] += 1
+            labels[device_id] = f"{label} ({numbers[label]})"
+    return labels
+
+
 def export_masked_tree(
     root: DiscoveredDevice, descendants: Sequence[DiscoveredDevice], *, producer: str, tree_complete: bool
 ) -> MaskedTree:
@@ -295,7 +329,7 @@ def export_masked_tree(
     it would turn an empty reading into a value. Everything else the panel
     published is swept (``_Sweep``): the values and targets no rule replaces,
     their ``node/property`` keys, ``$state``, and every key, string and number
-    of a description but the references and the panel's name the rules map.
+    of a description but the references and the names the rules map.
 
     Devices are written in placeholder order and each device's values in key
     order, so the same tree always gives the same document. A dangling id is
@@ -310,7 +344,11 @@ def export_masked_tree(
     references = _References(ids)
     for device in in_order:
         references.register(device)
-    masker = _Masker(references, root.device_id, _Sweep(_identifiers(ids, in_order, references.dangling())))
+    names = {root.device_id: _MASKED_PANEL_NAME, **circuit_labels(descendants, ids)}
+    for device in descendants:
+        if not _is_described(device):
+            names[device.device_id] = _MASKED_UNDESCRIBED_NAME
+    masker = _Masker(references, names, _Sweep(_identifiers(ids, in_order, references.dangling())))
     devices: dict[str, MaskedTreeDevice] = {}
     undescribed: dict[str, UndescribedDevice] = {}
     for device in in_order:
@@ -806,9 +844,9 @@ class _References:
 class _Masker:
     """The masking rules and the sweep, sharing one map of references."""
 
-    def __init__(self, references: _References, panel_id: str, sweep: _Sweep) -> None:
+    def __init__(self, references: _References, names: Mapping[str, str], sweep: _Sweep) -> None:
         self._references = references
-        self._panel_id = panel_id
+        self._names = names
         self._sweep = sweep
 
     def published(self, text: str) -> str:
@@ -829,13 +867,15 @@ class _Masker:
     def value(self, owner: str, topic: str, value: str) -> str:
         if value == "":
             return value
-        masked = self._fixed_mask(owner, topic)
+        masked = self._masked_name(owner, value) if topic == _NAME else self._fixed_mask(owner, topic)
         return self._referenced(topic, value) if masked is None else masked
+
+    def _masked_name(self, owner: str, name: str) -> str | None:
+        """The replacement for a device's own name, or None where it is kept: another device's, or one SPAN assigns."""
+        return None if name in _SPAN_ASSIGNED_NAMES else self._names.get(owner)
 
     def _fixed_mask(self, owner: str, topic: str) -> str | None:
         """The replacement for an identifying or site value, or None where the name carries neither."""
-        if topic == _NAME and owner == self._panel_id:
-            return _MASKED_PANEL_NAME
         property_id = topic.partition("/")[2]
         if property_id == _SERIAL_NUMBER:
             return self._references.placeholder(owner).upper()
@@ -849,7 +889,7 @@ class _Masker:
         return ",".join(self._references.map(device_id) for device_id in named)
 
     def description(self, owner: str, description: Mapping[object, object]) -> dict[str, object]:
-        """A copy of a ``$description`` with its device references mapped, the panel's name masked, the rest swept.
+        """A copy of a ``$description`` with its device references mapped, a masked name replaced, the rest swept.
 
         The references and the name are decided from the description as
         published, before the sweep, and are not swept themselves.
@@ -864,8 +904,9 @@ class _Masker:
             replaced[_CHILDREN] = [
                 self._references.map(child) if isinstance(child, str) else self._sweep.parsed(child) for child in children
             ]
-        if owner == self._panel_id and _DESCRIPTION_NAME in description:
-            replaced[_DESCRIPTION_NAME] = _MASKED_PANEL_NAME
+        name = description.get(_DESCRIPTION_NAME)
+        if isinstance(name, str) and name and (masked_name := self._masked_name(owner, name)) is not None:
+            replaced[_DESCRIPTION_NAME] = masked_name
         return _first_per_key(
             (name, replaced[name]) if name in replaced else (self._sweep.key(name), self._sweep.parsed(value))
             for name, value in ((str(key), value) for key, value in description.items())

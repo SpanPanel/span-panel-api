@@ -13,6 +13,10 @@ Pre-releases are not listed separately. A beta is a step towards the next public
 
 Requires `span-panel-api` **3.11.0 or newer**, as 1.7.1 does.
 
+### Changed
+
+- **`ebus-sdk` up to 0.28 is supported**, where 0.23 was the newest allowed.
+
 ### Fixed
 
 - **`export_masked_tree()` no longer carries circuit names.** Each is replaced by the breaker spaces the circuit occupies, such as `Circuit 14-16`, except the names SPAN's commissioning assigns. The name of a device that has not described itself is masked

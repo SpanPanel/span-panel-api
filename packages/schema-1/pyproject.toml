@@ -59,17 +59,18 @@ dependencies = [
     # patch release, while narrowing after a user's host has resolved a bad
     # pairing is not.
     #
-    # Every bump so far has been publisher-side. Diffing the 0.22.0 and 0.23.1
-    # wheels module by module, exactly two files change -- `__init__.py`, by the
-    # version string alone, and `declaration.py`, the declarative builder. Our
-    # whole surface is `Controller`, `homie.DiscoveredDevice` and structural
-    # conformance to `MqttControllerTransport`; nothing here imports
-    # `declaration`. The suite is green against 0.23.1 unchanged.
+    # 0.24 to 0.28 did change what a reader sees: a `$state` outside the five
+    # Homie 5 values is dropped instead of stored, `$alert` and `$log` messages are
+    # no longer stored as properties, a cleared value is reported as `None`, and
+    # subscriptions can be paced. Every vendored reference capture still gives the
+    # same snapshot, field metadata and property notifications on 0.28.0 as on
+    # 0.22.0, whichever order its messages arrive in. Pacing stays off for an
+    # injected client like `ControllerRoutes`, which could not replay a retained
+    # message, and clears are applied in `handle_message` before the SDK sees them.
     #
-    # The cost is a release here per SDK minor, which is real: 0.23.0 and 0.23.1
-    # both shipped the same day the previous ceiling was set. Still the right
-    # trade while the SDK is pre-1.0.
-    "ebus-sdk>=0.19.0,<0.24",
+    # The cost is a release here per SDK minor, which is the right trade while the
+    # SDK is pre-1.0.
+    "ebus-sdk>=0.19.0,<0.29",
 ]
 
 [project.urls]

@@ -857,12 +857,16 @@ class SchemaOneAdapter:
             return True
         return root.get_property(NODE_INFO, PROP_MODEL) is not None
 
-    def _on_property_changed(self, device_id: str, node_id: str, property_id: str, value: str, _old: str | None) -> None:
+    def _on_property_changed(
+        self, device_id: str, node_id: str, property_id: str, value: str | None, _old: str | None
+    ) -> None:
         """Fan a Controller property change out to registered consumers.
 
         Signature adapts the SDK's five arguments to the protocol's four: the
         protocol has no place for the previous value, and consumers that need
-        one keep it themselves.
+        one keep it themselves. `value` is `None` where the SDK, from 0.28.0,
+        reports a cleared value; `_clear` applies a clear before the SDK sees
+        it, so that is the SDK's contract rather than a path taken today.
         """
         self._notify(device_id, node_id, property_id, value)
 

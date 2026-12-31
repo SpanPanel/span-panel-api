@@ -1307,10 +1307,21 @@ def test_a_key_naming_a_device_is_swept_alike_where_declared_and_valued() -> Non
 
 
 def test_a_state_is_swept() -> None:
-    topics, root = _reidentified_reference()
+    """A device id in a `$state` is masked like one anywhere else.
+
+    Built from the devices directly rather than replayed: from 0.28.0 the eBus
+    SDK drops a `$state` outside the five Homie 5 values, so no adapter can be
+    replayed into this state; the exporter still has to sweep it, since the
+    declared range reaches SDKs that store it.
+    """
+    topics, root_id = _reidentified_reference()
     pv, evse = _first_of(topics, "energy.ebus.device.pv"), _first_of(topics, _TYPE_EVSE)
     topics[pv]["$state"] = evse
-    export, ids = _exported(topics, root)
+    devices = devices_from_tree(topics)
+    root = next(device for device in devices if device.device_id == root_id)
+    children = [device for device in devices if device is not root]
+    ids = placeholder_ids(root, children)
+    export = export_masked_tree(root, children, producer=_PRODUCER, tree_complete=True)
     assert export["devices"][ids[pv]].get("state") == ids[evse]
 
 

@@ -15,7 +15,7 @@ Requires `span-panel-api` **3.11.0 or newer**, as 1.7.1 does.
 
 ### Changed
 
-- **`ebus-sdk` up to 0.28 is supported**, where 0.23 was the newest allowed.
+- **`ebus-sdk` up to 0.29 is supported**, where 0.23 was the newest allowed.
 
 ### Fixed
 

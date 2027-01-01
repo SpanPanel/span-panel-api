@@ -114,7 +114,7 @@ One catalog has no source in the wheel: `grid-forming.json`. The emitter models 
 `synced_commit` and is listed in `_UNSOURCED_CATALOGS` with the reason. `spec/registries/device-types.md` is the same case. Both directions are checked: a new unsourced catalog fails until somebody records why, and an entry the emitter has since started
 shipping fails until it is removed.
 
-The pinned emitter caps `ebus-sdk` below 0.23 while this adapter permits any version below 0.30, so with the emitter installed the suite resolves `ebus-sdk` 0.22.x: the top of the declared range is exercised by consumers, not here. That is a known
+The pinned emitter caps `ebus-sdk` below 0.23 while this adapter permits any version below 0.32, so with the emitter installed the suite resolves `ebus-sdk` 0.22.x: the top of the declared range is exercised by consumers, not here. That is a known
 consequence of pinning the emitter, accepted until its cap lifts. Before raising the adapter's ceiling, or if a change here leans on SDK behaviour above 0.22, run the suite and `mypy` against that SDK deliberately, in an environment outside the lock.
 
 ### Catalogs are pinned by commit, not version

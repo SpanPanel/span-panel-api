@@ -63,15 +63,16 @@ dependencies = [
     # Homie 5 values is dropped instead of stored, `$alert` and `$log` messages are
     # no longer stored as properties, a cleared value is reported as `None`, and
     # subscriptions can be paced. Every vendored reference capture still gives the
-    # same snapshot, field metadata and property notifications on 0.29.0 as on
+    # same snapshot, field metadata and property notifications on 0.31.0 as on
     # 0.22.0, whichever order its messages arrive in. Pacing stays off for an
     # injected client like `ControllerRoutes`, which could not replay a retained
     # message, and clears are applied in `handle_message` before the SDK sees them.
-    # For a reader, 0.29 only stops logging an empty `$description` as an error.
+    # For a reader, 0.29 only stops logging an empty `$description` as an error, and
+    # 0.30 ignores one that is not UTF-8. The ids 0.31 refuses are a publisher's.
     #
     # The cost is a release here per SDK minor, which is the right trade while the
     # SDK is pre-1.0.
-    "ebus-sdk>=0.19.0,<0.30",
+    "ebus-sdk>=0.19.0,<0.32",
 ]
 
 [project.urls]
